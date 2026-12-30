@@ -1,0 +1,7 @@
+build/
+build-test/
+.DS_Store
+*.orig
+*.rej
+.env*
+.claude/settings.local.json

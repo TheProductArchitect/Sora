@@ -1,0 +1,181 @@
+import AppKit
+import SwiftUI
+
+/// Every preference, stored on this Mac in the app's own settings.
+enum Pref {
+    static let store = UserDefaults.standard
+    static let defaults: [String: Any] = [
+        "corner": "topRight", "windowSize": "regular", "textSize": 15.0, "appearance": "system", "accent": "mono",
+        "glass": true, "pillPosition": "bottom", "showWords": true, "clearOnClose": false,
+        "localOnly": true, "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
+        "excluded": ["com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop"],
+    ]
+    static func register() { store.register(defaults: defaults) }
+    static func text(_ key: String) -> String { store.string(forKey: key) ?? "" }
+    static func flag(_ key: String) -> Bool { store.bool(forKey: key) }
+    static var localOnly: Bool { flag("localOnly") }
+    static var excluded: [String] { store.stringArray(forKey: "excluded") ?? [] }
+    static var names: [String] { text("myNames").split(whereSeparator: { $0 == "," || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    static var size: NSSize {
+        switch text("windowSize") { case "compact": NSSize(width: 360, height: 440); case "large": NSSize(width: 520, height: 700); default: NSSize(width: 420, height: 560) }
+    }
+    static var appearance: NSAppearance? {
+        switch text("appearance") { case "light": NSAppearance(named: .aqua); case "dark": NSAppearance(named: .darkAqua); default: nil }
+    }
+    static func accent(_ name: String) -> Color? {
+        switch name { case "system": .accentColor; case "blue": .blue; case "purple": .purple; case "pink": .pink; case "orange": .orange; case "green": .green; default: nil }
+    }
+}
+
+struct SettingsView: View {
+    var changed: () -> Void
+    var body: some View {
+        TabView {
+            LookSettings(changed: changed).tabItem { Label("Appearance", systemImage: "paintbrush") }
+            YouSettings().tabItem { Label("You", systemImage: "person") }
+            PrivacySettings(changed: changed).tabItem { Label("Privacy", systemImage: "lock") }
+            HistorySettings().tabItem { Label("History", systemImage: "clock") }
+        }
+        .frame(width: 520, height: 520)
+    }
+}
+
+private struct LookSettings: View {
+    var changed: () -> Void
+    @AppStorage("corner") var corner = "topRight"
+    @AppStorage("windowSize") var windowSize = "regular"
+    @AppStorage("textSize") var textSize = 15.0
+    @AppStorage("appearance") var appearance = "system"
+    @AppStorage("accent") var accent = "mono"
+    @AppStorage("glass") var glass = true
+    @AppStorage("pillPosition") var pill = "bottom"
+    @AppStorage("showWords") var showWords = true
+
+    var body: some View {
+        Form {
+            Section("Window") {
+                Picker("Position", selection: $corner) {
+                    Text("Top right").tag("topRight"); Text("Top left").tag("topLeft"); Text("Centre").tag("center")
+                    Text("Bottom right").tag("bottomRight"); Text("Bottom left").tag("bottomLeft")
+                }
+                Picker("Size", selection: $windowSize) { Text("Compact").tag("compact"); Text("Regular").tag("regular"); Text("Large").tag("large") }.pickerStyle(.segmented)
+                LabeledContent("Text size") { Slider(value: $textSize, in: 12...20, step: 1); Text("\(Int(textSize))").monospacedDigit() }
+            }
+            Section("Style") {
+                Picker("Appearance", selection: $appearance) { Text("Auto").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") }.pickerStyle(.segmented)
+                Picker("Orb and accent", selection: $accent) {
+                    Text("Monochrome").tag("mono"); Text("System accent").tag("system"); Text("Blue").tag("blue"); Text("Purple").tag("purple")
+                    Text("Pink").tag("pink"); Text("Orange").tag("orange"); Text("Green").tag("green")
+                }
+                Toggle("Glass background", isOn: $glass)
+            }
+            Section("While you speak") {
+                Picker("Orb position", selection: $pill) { Text("Bottom").tag("bottom"); Text("Top").tag("top") }.pickerStyle(.segmented)
+                Toggle("Show my words as I say them", isOn: $showWords)
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: [corner, windowSize, appearance, pill]) { changed() }
+    }
+}
+
+private struct YouSettings: View {
+    @AppStorage("myNames") var names = ""
+    @AppStorage("myStyle") var style = ""
+    var body: some View {
+        Form {
+            Section { TextField("Names", text: $names, prompt: Text("Ada Lovelace, Kubernetes, Xcode"), axis: .vertical).lineLimit(2...4) }
+                header: { Text("Words Sora should recognise") } footer: { Text("Separate with commas.") }
+            Section { TextField("Style", text: $style, prompt: Text("Keep it short and friendly. Sign off with my first name."), axis: .vertical).lineLimit(3...6) }
+                header: { Text("How you write") } footer: { Text("Used when Sora writes for you.") }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct HistorySettings: View {
+    @AppStorage("keepHistory") var keep = true
+    @AppStorage("keepDays") var days = 0
+    @AppStorage("historyFolder") var folder = ""
+    var body: some View {
+        Form {
+            Section { Toggle("Keep a history", isOn: $keep) } footer: { Text("Requests, answers, dictation and what was searched. No screenshots or audio.") }
+            Section("Where") {
+                LabeledContent("Folder") { Text(folder.isEmpty ? "On this Mac" : folder).textSelection(.enabled) }
+                HStack {
+                    Button("Choose Folder…", action: choose)
+                    Button("Use This Mac") { folder = "" }.disabled(folder.isEmpty)
+                }
+                Picker("Keep for", selection: $days) { Text("Forever").tag(0); Text("30 days").tag(30); Text("90 days").tag(90); Text("1 year").tag(365) }
+            }
+        }
+        .formStyle(.grouped)
+    }
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: "/Volumes")
+        if panel.runModal() == .OK, let url = panel.url { folder = url.appendingPathComponent("Sora History").path }
+    }
+}
+
+private struct PrivacySettings: View {
+    var changed: () -> Void
+    @AppStorage("localOnly") var localOnly = true
+    @AppStorage("selfRepair") var selfRepair = true
+    @AppStorage("web") var web = true
+    @AppStorage("askSearch") var askSearch = true
+    @AppStorage("hideSecrets") var hideSecrets = true
+    @AppStorage("allowWholeScreen") var wholeScreen = true
+    @AppStorage("clearOnClose") var clearOnClose = false
+    @State private var excluded = Pref.excluded
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Keep Claude off", isOn: $localOnly)
+            } footer: {
+                Text(localOnly ? "Your voice, screen and answers are handled by models on this Mac."
+                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Voice is transcribed on this Mac.")
+            }
+            Section {
+                Toggle("Let Claude prepare fixes", isOn: $selfRepair).disabled(localOnly)
+            } footer: {
+                Text("After a freeze, crash or stuck recording, Sora's source code and a technical report go to Anthropic. The report has no audio, screenshots or anything you said. You decide whether to install a fix.")
+            }
+            Section {
+                Toggle("Web search", isOn: $web)
+                Toggle("Ask before searching", isOn: $askSearch).disabled(!web)
+            } footer: {
+                Text("Only when you ask, for example \u{201C}fact check this\u{201D}. Search terms, which may come from what's on screen, go to DuckDuckGo, and the pages found are downloaded. With web search off and Claude off, nothing you say or see is sent anywhere.")
+            }
+            Section("Screen") {
+                Toggle("Black out secrets before anything goes to Claude", isOn: $hideSecrets)
+                Toggle("Allow \u{201C}whole screen\u{201D} requests", isOn: $wholeScreen)
+                Toggle("Forget the conversation when the window closes", isOn: $clearOnClose)
+            }
+            Section {
+                ForEach(excluded, id: \.self) { id in
+                    HStack {
+                        Text(name(id))
+                        Spacer()
+                        Button("Remove", systemImage: "minus.circle") { save(excluded.filter { $0 != id }) }.labelStyle(.iconOnly).buttonStyle(.plain)
+                    }
+                }
+                Button("Add App…", action: add)
+            } header: { Text("Never look at these apps") } footer: { Text("Sora also stays out of password fields.") }
+        }
+        .formStyle(.grouped)
+        .onChange(of: localOnly) { changed() }
+    }
+
+    private func name(_ id: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.deletingPathExtension().lastPathComponent ?? id
+    }
+    private func save(_ list: [String]) { excluded = list; Pref.store.set(list, forKey: "excluded") }
+    private func add() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications"); panel.allowedContentTypes = [.application]
+        if panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier, !excluded.contains(id) { save(excluded + [id]) }
+    }
+}
