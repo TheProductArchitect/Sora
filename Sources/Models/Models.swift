@@ -13,7 +13,6 @@ If a conversation is already under way, always treat it as kind 1.
 
 let claudePath = NSHomeDirectory() + "/.local/bin/claude"
 let claudeModels = ["claude-sonnet": "sonnet", "claude-haiku": "haiku", "claude-opus": "opus"]
-let defaultLocal = "qwen3.6:35b"
 
 struct Failure: LocalizedError { let errorDescription: String? }
 
@@ -77,7 +76,11 @@ final class ClaudeProcess {
 }
 
 enum Ollama {
+    #if TESTHOOKS
+    static let base = URL(string: ProcessInfo.processInfo.environment["TEST_OLLAMA"] ?? "http://127.0.0.1:11434")!
+    #else
     static let base = URL(string: "http://127.0.0.1:11434")!
+    #endif
     /// Talks to this Mac only: no proxy, cache or cookies.
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -96,16 +99,44 @@ enum Ollama {
         return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    static func visionModels() async -> [String] {
+    struct Local: Identifiable, Equatable { let name: String, bytes: Int64; var id: String { name } }
+
+    static func visionModels() async -> [String] { await installed()?.map(\.name) ?? [] }
+
+    /// Models on this Mac that can read a screenshot. nil means Ollama is not running.
+    static func installed() async -> [Local]? {
         guard let tags = try? await json(URLRequest(url: base.appendingPathComponent("api/tags"), timeoutInterval: 5)),
-              let list = tags["models"] as? [[String: Any]] else { return [] }
-        var names: [String] = []
-        for name in list.compactMap({ $0["name"] as? String }) {
+              let list = tags["models"] as? [[String: Any]] else { return nil }
+        var found: [Local] = []
+        for item in list {
+            guard let name = item["name"] as? String else { continue }
             if let info = try? await json(post("api/show", ["model": name])),
                (info["capabilities"] as? [String])?.contains("vision") == true,
-               info["remote_host"] == nil, info["remote_model"] == nil, !name.hasSuffix("cloud") { names.append(name) }
+               info["remote_host"] == nil, info["remote_model"] == nil, !name.hasSuffix("cloud") {
+                found.append(Local(name: name, bytes: (item["size"] as? NSNumber)?.int64Value ?? 0))
+            }
         }
-        return names
+        return found
+    }
+
+    /// Downloads a model, reporting how much is done from 0 to 1.
+    static func pull(_ name: String, onProgress: @escaping @MainActor (Double) -> Void) async throws {
+        var request = try post("api/pull", ["model": name, "stream": true])
+        request.timeoutInterval = 600
+        let (bytes, _) = try await session.bytes(for: request)
+        var parts: [String: (done: Double, total: Double)] = [:], shown = 0.0
+        for try await line in bytes.lines {
+            guard let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
+            if let error = event["error"] as? String { throw Failure(errorDescription: error) }
+            if event["status"] as? String == "success" { await onProgress(1); return }
+            if let part = event["digest"] as? String, let total = (event["total"] as? NSNumber)?.doubleValue {
+                parts[part] = ((event["completed"] as? NSNumber)?.doubleValue ?? 0, total)
+                // Small parts are announced as they start, so never let the bar go backwards.
+                shown = max(shown, parts.values.reduce(0) { $0 + $1.done } / max(1, parts.values.reduce(0) { $0 + $1.total }))
+                await onProgress(min(shown, 0.99))
+            }
+        }
+        throw Failure(errorDescription: "Ollama closed the connection.")
     }
 
     static func stream(_ turns: [(String, String)], image: Data, model: String, onText: @escaping @MainActor (String) -> Void) async throws {

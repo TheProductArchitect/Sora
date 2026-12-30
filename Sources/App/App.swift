@@ -20,8 +20,9 @@ final class Panel: NSPanel {
     let chat = ChatModel(), claude = Claude(), keys = Keys(), hudModel = HUDModel()
     var voice = Voice()                // replaced if a recording gets stuck
     var hud: Panel!, listening: Task<Void, Error>?, watcher: Watcher?
-    var historyWindow: NSWindow?, settings: NSWindow?, panel: Panel!, item: NSStatusItem!
+    var historyWindow: NSWindow?, settings: NSWindow?, pickerWindow: NSWindow?, panel: Panel!, item: NSStatusItem!
     var image = Data(), choice = "auto", task: Task<Void, Never>?, locals: [String] = []
+    let picker = PickerModel()
     var isListening = false            // from the moment the pill appears until you finish or cancel
     var generation = 0                 // goes up on cancel, so late results are thrown away
     var approval: CheckedContinuation<Bool, Never>?
@@ -111,7 +112,10 @@ final class Panel: NSPanel {
         #if TESTHOOKS
         Task { await runTest() }
         #else
-        if !Pref.flag("askedAboutClaude") { DispatchQueue.main.async { self.askAboutClaude() } }
+        DispatchQueue.main.async {
+            if !Pref.flag("askedAboutClaude") { self.askAboutClaude() }
+            if !Pref.flag("askedAboutModel") { self.chooseModel() }
+        }
         #endif
         if enabled { prepare() }
     }
@@ -136,6 +140,7 @@ final class Panel: NSPanel {
             let entry = NSMenuItem(title: name, action: #selector(pick), keyEquivalent: "")
             entry.target = self; entry.state = name == menuChoice ? .on : .off; menu.addItem(entry)
         }
+        let choose = NSMenuItem(title: "Choose Local Model\u{2026}", action: #selector(chooseModel), keyEquivalent: ""); choose.target = self; menu.addItem(choose)
         menu.addItem(.separator())
         netwatchItem = nil; showNetwatch(in: menu)
         if Doctor.ready != nil {
@@ -229,6 +234,25 @@ final class Panel: NSPanel {
             window.center(); settings = window
         }
         NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Shown on first run, and from the menu after that.
+    @objc func chooseModel() {
+        Pref.store.set(true, forKey: "askedAboutModel")
+        if pickerWindow == nil {
+            picker.chosen = { [weak self] name in
+                guard let self else { return }
+                Pref.store.set(name, forKey: "localModel")
+                // A different local model picked in the menu would win over this one.
+                if menuChoice != "auto" && claudeModels[menuChoice] == nil { menuChoice = "auto" }
+                pickerWindow?.close()
+                Task { self.locals = await Ollama.visionModels() }
+            }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: ModelPicker(model: picker) { [weak self] in self?.pickerWindow?.close() }))
+            window.title = "Choose a Model"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
+            window.center(); pickerWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true); pickerWindow?.makeKeyAndOrderFront(nil)
     }
 
     /// Applies changed preferences straight away.
@@ -442,10 +466,10 @@ final class Panel: NSPanel {
         if panel.isVisible && panel.isKeyWindow && !chat.turns.isEmpty { hideHUD(); followUp(spoken); return }
         choice = menuChoice
         if let match = spoken.range(of: #"^\s*use (claude|cloud|local)\b[\s,.:]*"#, options: [.regularExpression, .caseInsensitive]) {
-            choice = spoken[match].lowercased().contains("local") ? defaultLocal : "claude-sonnet"
+            choice = spoken[match].lowercased().contains("local") ? Pref.localModel : "claude-sonnet"
             spoken.removeSubrange(match)
         }
-        if Pref.localOnly && claudeModels[choice] != nil { choice = defaultLocal }
+        if Pref.localOnly && claudeModels[choice] != nil { choice = Pref.localModel }
         task?.cancel(); decide(false); chat.needsPermission = false
         let number = generation
         showHUD(.thinking, "thinking")
@@ -514,12 +538,14 @@ final class Panel: NSPanel {
     /// Test builds only: run a recorded request without the microphone or keys.
     func runTest() async {
         let env = ProcessInfo.processInfo.environment
+        if let folder = env["TEST_PICKER"] { return await testPicker(folder) }
         guard let path = env["TEST_AUDIO"] else { return NSApp.terminate(nil) }
         do {
             if env["TEST_TIMING"] != nil {
                 for _ in 1...3 { try await voice.timeFirstWords(file: URL(fileURLWithPath: path)); try await Task.sleep(for: .seconds(1)) }
                 fflush(stdout); return NSApp.terminate(nil)
             }
+            if Pref.localModel.isEmpty { Pref.store.set(await Ollama.visionModels().first ?? "", forKey: "localModel") }
             let start = Date()
             if env["TEST_FRONT"] != nil { destination = Target(pid: 1, app: env["TEST_FRONT"]!, element: nil, title: "") }
             let spoken = try await voice.transcribe(file: URL(fileURLWithPath: path))
@@ -539,6 +565,36 @@ final class Panel: NSPanel {
         UserDefaults.standard.set("auto", forKey: "model")
         fflush(stdout)
         try? await Task.sleep(for: .seconds(1)); NSApp.terminate(nil)
+    }
+
+    /// Drives the model picker against a pretend Ollama and saves a picture of each step.
+    func testPicker(_ folder: String) async {
+        Pref.store.removePersistentDomain(forName: "local.voiceassistant.test")
+        let host = NSHostingView(rootView: ModelPicker(model: picker) {})
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        func picture(_ name: String) async {
+            try? await Task.sleep(for: .milliseconds(300))
+            window.setContentSize(host.fittingSize); host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder + "/" + name + ".png"))
+        }
+        picker.chosen = { Pref.store.set($0, forKey: "localModel") }
+        await picker.refresh(); await picture("1-start")
+        print("phase: \(picker.phase) | installed: \(picker.installed.map(\.name)) | selected: \(picker.selected)")
+        if picker.phase == .ready {
+            if let want = ProcessInfo.processInfo.environment["TEST_PICK"] { picker.selected = want }
+            picker.use(); await picture("2-downloading")
+            print("then: \(picker.phase), \(Int(picker.progress * 100))%")
+            if ProcessInfo.processInfo.environment["TEST_STOP"] != nil { picker.stop() }
+            var seen: [Int] = []
+            for _ in 0..<50 where picker.phase == .downloading { seen.append(Int(picker.progress * 100)); try? await Task.sleep(for: .milliseconds(100)) }
+            print("progress:", seen)
+            await picture("3-end")
+            print("end: \(picker.phase) | saved: '\(Pref.localModel)' | error: \(picker.error)")
+        }
+        fflush(stdout); NSApp.terminate(nil)
     }
 
     /// Test builds only: save a picture of the panel so the layout can be checked.
@@ -655,7 +711,8 @@ final class Panel: NSPanel {
                 return try await claude.stream(safePrompt, image: safeImage, alias: alias) { got = true; onText($0) }
             } catch { if choice != "auto" || got || Task.isCancelled { throw error } }
         }
-        let name = locals.contains(choice) ? choice : defaultLocal
+        let name = locals.contains(choice) ? choice : Pref.localModel
+        if name.isEmpty { throw Failure(errorDescription: "Choose a model first: open the menu bar icon and click Choose Local Model.") }
         chat.modelName = "on this mac · " + name
         if hud.isVisible && !isListening { hudModel.text = "thinking on this Mac" }
         try await Ollama.stream(turns, image: image, model: name, onText: onText)
