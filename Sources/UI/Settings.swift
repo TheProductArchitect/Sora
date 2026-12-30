@@ -3,16 +3,22 @@ import SwiftUI
 
 /// Every preference, stored on this Mac in the app's own settings.
 enum Pref {
+    #if TESTHOOKS
+    static let store = UserDefaults(suiteName: "local.voiceassistant.test")!   // never your real settings
+    #else
     static let store = UserDefaults.standard
+    #endif
     static let defaults: [String: Any] = [
         "corner": "topRight", "windowSize": "regular", "textSize": 15.0, "appearance": "system", "accent": "mono",
         "glass": true, "pillPosition": "bottom", "showWords": true, "clearOnClose": false,
-        "localOnly": true, "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
+        "localOnly": true, "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
         "excluded": ["com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop"],
     ]
     static func register() { store.register(defaults: defaults) }
     static func text(_ key: String) -> String { store.string(forKey: key) ?? "" }
     static func flag(_ key: String) -> Bool { store.bool(forKey: key) }
+    /// The model that answers on this Mac. Empty until one is chosen.
+    static var localModel: String { text("localModel") }
     static var localOnly: Bool { flag("localOnly") }
     static var excluded: [String] { store.stringArray(forKey: "excluded") ?? [] }
     static var names: [String] { text("myNames").split(whereSeparator: { $0 == "," || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
@@ -85,9 +91,9 @@ private struct YouSettings: View {
     var body: some View {
         Form {
             Section { TextField("Names", text: $names, prompt: Text("Ada Lovelace, Kubernetes, Xcode"), axis: .vertical).lineLimit(2...4) }
-                header: { Text("Words Sora should recognise") } footer: { Text("Separate with commas.") }
+                header: { Text("Words Wilma should recognise") } footer: { Text("Separate with commas.") }
             Section { TextField("Style", text: $style, prompt: Text("Keep it short and friendly. Sign off with my first name."), axis: .vertical).lineLimit(3...6) }
-                header: { Text("How you write") } footer: { Text("Used when Sora writes for you.") }
+                header: { Text("How you write") } footer: { Text("Used when Wilma writes for you.") }
         }
         .formStyle(.grouped)
     }
@@ -115,7 +121,7 @@ private struct HistorySettings: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: "/Volumes")
-        if panel.runModal() == .OK, let url = panel.url { folder = url.appendingPathComponent("Sora History").path }
+        if panel.runModal() == .OK, let url = panel.url { folder = url.appendingPathComponent("Wilma History").path }
     }
 }
 
@@ -141,7 +147,7 @@ private struct PrivacySettings: View {
             Section {
                 Toggle("Let Claude prepare fixes", isOn: $selfRepair).disabled(localOnly)
             } footer: {
-                Text("After a freeze, crash or stuck recording, Sora's source code and a technical report go to Anthropic. The report has no audio, screenshots or anything you said. You decide whether to install a fix.")
+                Text("After a freeze, crash or stuck recording, Wilma's source code and a technical report go to Anthropic. The report has no audio, screenshots or anything you said. You decide whether to install a fix.")
             }
             Section {
                 Toggle("Web search", isOn: $web)
@@ -163,7 +169,7 @@ private struct PrivacySettings: View {
                     }
                 }
                 Button("Add App…", action: add)
-            } header: { Text("Never look at these apps") } footer: { Text("Sora also stays out of password fields.") }
+            } header: { Text("Never look at these apps") } footer: { Text("Wilma also stays out of password fields.") }
         }
         .formStyle(.grouped)
         .onChange(of: localOnly) { changed() }

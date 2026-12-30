@@ -5,3 +5,4 @@ build-test/
 *.rej
 .env*
 .claude/settings.local.json
+build-release/

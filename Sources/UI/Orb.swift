@@ -1,4 +1,4 @@
-// Sora's orb, after LocalMind's: a breathing core and halo, with two counter-rotating arcs while thinking.
+// Wilma's orb, after LocalMind's: a breathing core and halo, with two counter-rotating arcs while thinking.
 import SwiftUI
 
 enum OrbState { case idle, listening, thinking, error }

@@ -72,7 +72,7 @@ enum Web {
         let config = URLSessionConfiguration.ephemeral          // no cookies, cache or saved logins
         config.httpShouldSetCookies = false; config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 6; config.timeoutIntervalForResource = 8
-        config.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh) Sora/1.0"]
+        config.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh) Wilma/1.0"]
         return URLSession(configuration: config, delegate: Redirects(), delegateQueue: nil)
     }()
 

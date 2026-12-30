@@ -1,4 +1,4 @@
-// The pill shown while you speak and while Sora thinks.
+// The pill shown while you speak and while Wilma thinks.
 import SwiftUI
 
 @MainActor final class HUDModel: ObservableObject {

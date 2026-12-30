@@ -41,7 +41,7 @@ struct PanelView: View {
                 Orb(state: model.busy ? .thinking : .idle, size: 40, tint: tint)
                 VStack(alignment: .leading, spacing: 4) {
                     Eyebrow(text: Date().formatted(.dateTime.weekday(.wide).day().month(.wide)), color: theme.recessive)
-                    Text("sora").font(.system(size: 22, weight: .heavy)).tracking(-0.5).foregroundStyle(theme.foreground)
+                    Text("wilma").font(.system(size: 22, weight: .heavy)).tracking(-0.5).foregroundStyle(theme.foreground)
                 }
                 Spacer()
                 Button("done") { model.close() }.buttonStyle(Pressable())
@@ -100,7 +100,7 @@ struct PanelView: View {
 
     private var permission: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("turn on screen recording for Sora, then ask again.").font(.system(size: 13).italic()).foregroundStyle(theme.muted)
+            Text("turn on screen recording for Wilma, then ask again.").font(.system(size: 13).italic()).foregroundStyle(theme.muted)
             Button("open settings") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
             }.buttonStyle(Pressable()).foregroundStyle(accent)
