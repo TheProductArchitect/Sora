@@ -3,16 +3,22 @@ import SwiftUI
 
 /// Every preference, stored on this Mac in the app's own settings.
 enum Pref {
+    #if TESTHOOKS
+    static let store = UserDefaults(suiteName: "local.voiceassistant.test")!   // never your real settings
+    #else
     static let store = UserDefaults.standard
+    #endif
     static let defaults: [String: Any] = [
         "corner": "topRight", "windowSize": "regular", "textSize": 15.0, "appearance": "system", "accent": "mono",
         "glass": true, "pillPosition": "bottom", "showWords": true, "clearOnClose": false,
-        "localOnly": true, "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
+        "localOnly": true, "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
         "excluded": ["com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop"],
     ]
     static func register() { store.register(defaults: defaults) }
     static func text(_ key: String) -> String { store.string(forKey: key) ?? "" }
     static func flag(_ key: String) -> Bool { store.bool(forKey: key) }
+    /// The model that answers on this Mac. Empty until one is chosen.
+    static var localModel: String { text("localModel") }
     static var localOnly: Bool { flag("localOnly") }
     static var excluded: [String] { store.stringArray(forKey: "excluded") ?? [] }
     static var names: [String] { text("myNames").split(whereSeparator: { $0 == "," || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }

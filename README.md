@@ -27,7 +27,8 @@ Reports, patches and logs are in `~/Library/Application Support/Sora/Repair/inci
 ## Build and install
     ./install.sh
 
-Needs macOS 26 or later, Xcode, Ollama with `qwen3.6:35b`, and optionally Claude Code.
+Needs macOS 26 or later and Xcode. Dictation works on its own. For answers, use [Ollama](https://ollama.com) (the app finds models
+you already have or helps you download one, from about 4 GB) or Claude Code.
 Allow Microphone, Accessibility and Screen Recording. Without a signing certificate, every new build asks again.
 
 `./build.sh test` makes a separate copy in `build-test/` with test shortcuts. Never install that one.
