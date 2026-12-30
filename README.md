@@ -5,6 +5,12 @@
 A voice assistant for macOS that runs from the menu bar. Speech is transcribed on the Mac; answers come from a local
 model (Ollama) or, if you allow it, Claude Code.
 
+## Download
+**[Download Wilma](https://github.com/TheProductArchitect/Wilma/releases/latest)** for Macs with Apple silicon and macOS 26 or later. Open the file, drag Wilma to
+Applications, then allow Microphone, Accessibility and Screen Recording when it asks.
+
+Dictation works straight away. For answers about your screen, Wilma helps you pick a local model through [Ollama](https://ollama.com).
+
 ## Use
 - Hold Left Option to dictate, hold Right Command to ask about your screen or write a reply.
 - Double-tap either key to listen hands-free; tap once to finish. Escape cancels.
@@ -18,13 +24,13 @@ If netwatch, a separate local security monitor, is installed in `~/netwatch`, it
 Wilma reads `~/netwatch/data/alerts.json` and never runs netwatch.
 
 ## Self-repair
-Wilma reopens itself after a freeze or crash, and starts afresh if a recording gets stuck. If Claude is on, Claude Code then
+Wilma reopens itself after a freeze or crash, and starts afresh if a recording gets stuck. If you built Wilma yourself and Claude is on, Claude Code then
 looks for the cause in a copy of the source (file tools only, no shell), and a second pass reviews the fix. A fix that compiles
 and passes review appears in the menu as "Fix Ready to Review"; nothing is installed until you choose Install Fix.
 Each kind of problem is sent at most once a day, three a day in all. Turn it off in Settings > Privacy.
 Reports, patches and logs are in `~/Library/Application Support/Wilma/Repair/incidents`. They never hold audio, screenshots or your words.
 
-## Build and install
+## Build it yourself
     ./install.sh
 
 Needs macOS 26 or later and Xcode. Dictation works on its own. For answers, use [Ollama](https://ollama.com) (the app finds models
@@ -43,3 +49,6 @@ Allow Microphone, Accessibility and Screen Recording. Without a signing certific
     Sources/Privacy  secret redaction and speech cleanup
     Sources/UI       window, orb, pill, settings
     Sources/History  encrypted history and charts
+
+## License
+[MIT](LICENSE)
