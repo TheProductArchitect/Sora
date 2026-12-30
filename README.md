@@ -1,4 +1,6 @@
-# Sora
+# Sora for Mac
+
+[![Sora for Mac: hold a key and say it](https://venugopinath.me/sora/og.png)](https://venugopinath.me/sora)
 
 A voice assistant for macOS that runs from the menu bar. Speech is transcribed on the Mac; answers come from a local
 model (Ollama) or, if you allow it, Claude Code.
