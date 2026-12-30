@@ -1,5 +1,5 @@
 // Security alerts from netwatch (~/netwatch), shown in the menu.
-// Sora only reads its file. It never runs netwatch, which would then borrow Sora's screen and keyboard permissions.
+// Wilma only reads its file. It never runs netwatch, which would then borrow Wilma's screen and keyboard permissions.
 import AppKit
 import SwiftUI
 
@@ -35,7 +35,7 @@ struct Netwatch: Decodable {
     /// Scans run about once a minute, so a long gap means netwatch has stopped, not that all is well.
     func isStale(_ now: Date = Date()) -> Bool { now.timeIntervalSince1970 - scanned > 600 }
 
-    /// The one line in Sora's menu. Everything else is in its submenu. Nil when netwatch isn't installed.
+    /// The one line in Wilma's menu. Everything else is in its submenu. Nil when netwatch isn't installed.
     @MainActor static func entry(_ state: State, target: AnyObject & NSMenuDelegate, copy: Selector, open: Selector) -> NSMenuItem? {
         var status = "can't read alerts"
         switch state {

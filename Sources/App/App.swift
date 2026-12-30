@@ -46,6 +46,7 @@ final class Panel: NSPanel {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         Pref.register()
+        if !testing { keepOldFiles() }
         History.prune()
         if !testing { lastDictation = History.all().first { $0.kind == "dictation" }?.result ?? "" }
         // Standard editing shortcuts for the Settings window.
@@ -77,7 +78,7 @@ final class Panel: NSPanel {
         keys.onEscape = { [weak self] in self?.cancelAll() }
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "Sora")
+        item.button?.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "Wilma")
         item.button?.appearsDisabled = !enabled
         item.menu = NSMenu(); item.menu?.delegate = self
         Clip.shared.watch()
@@ -88,7 +89,7 @@ final class Panel: NSPanel {
         alerts.tolerance = 2; RunLoop.main.add(alerts, forMode: .common)
         Task { locals = await Ollama.visionModels() }
         if !testing {
-            Doctor.changed = { [weak self] in if Doctor.ready != nil { self?.flash("a fix is ready. see Sora's menu") } }
+            Doctor.changed = { [weak self] in if Doctor.ready != nil { self?.flash("a fix is ready. see Wilma's menu") } }
             Doctor.start()
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             keys.install()
@@ -129,7 +130,7 @@ final class Panel: NSPanel {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === item.menu else { return }   // Netwatch's submenu is already filled in
         menu.removeAllItems()
-        menu.addItem(SwitchRow.item("Sora", "Right Command, and Left Option when Handy is off", enabled) { [weak self] on in self?.setEnabled(on) })
+        menu.addItem(SwitchRow.item("Wilma", "Right Command, and Left Option when Handy is off", enabled) { [weak self] on in self?.setEnabled(on) })
         menu.addItem(SwitchRow.item("Handy", "Takes over Left Option dictation", Handy.isRunning) { Handy.set($0) })
         menu.addItem(SwitchRow.item("Claude", "Sends your request and window to Anthropic", !Pref.localOnly) { [weak self] on in
             Pref.store.set(!on, forKey: "localOnly"); self?.apply() })
@@ -159,7 +160,7 @@ final class Panel: NSPanel {
             copy.target = self; copy.toolTip = lastDictation; menu.addItem(copy)
             menu.addItem(.separator())
         }
-        menu.addItem(withTitle: "Quit Sora", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Wilma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         Task { locals = await Ollama.visionModels() }
     }
     /// Adds netwatch's line to the end of the menu, or swaps it for a fresh one if it is already there.
@@ -196,7 +197,7 @@ final class Panel: NSPanel {
         item.length = count > 0 ? NSStatusItem.variableLength : NSStatusItem.squareLength
         item.button?.imagePosition = count > 0 ? .imageLeading : .imageOnly
         item.button?.title = count > 0 ? "\(count)" : ""
-        item.button?.setAccessibilityLabel(count > 0 ? "Sora, \(count) new security alert\(count == 1 ? "" : "s")" : "Sora")
+        item.button?.setAccessibilityLabel(count > 0 ? "Wilma, \(count) new security alert\(count == 1 ? "" : "s")" : "Wilma")
     }
     @objc func copyCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
@@ -211,7 +212,7 @@ final class Panel: NSPanel {
         // Rebuilt each time so it shows the latest entries.
         historyWindow?.close()
         let window = NSWindow(contentViewController: NSHostingController(rootView: HistoryView()))
-        window.title = "Sora History"; window.styleMask = [.titled, .closable, .resizable]; window.isReleasedWhenClosed = false
+        window.title = "Wilma History"; window.styleMask = [.titled, .closable, .resizable]; window.isReleasedWhenClosed = false
         window.center(); historyWindow = window
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
     }
@@ -230,10 +231,19 @@ final class Panel: NSPanel {
     @objc func openSettings() {
         if settings == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView { [weak self] in self?.apply() }))
-            window.title = "Sora Settings"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
+            window.title = "Wilma Settings"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
             window.center(); settings = window
         }
         NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The app used to be called Sora. Bring its history and repair reports along.
+    func keepOldFiles() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let old = support.appendingPathComponent("Sora"), new = support.appendingPathComponent("Wilma")
+        if FileManager.default.fileExists(atPath: old.path) && !FileManager.default.fileExists(atPath: new.path) {
+            try? FileManager.default.moveItem(at: old, to: new)
+        }
     }
 
     /// Shown on first run, and from the menu after that.
@@ -267,7 +277,7 @@ final class Panel: NSPanel {
         guard let repair = Doctor.ready else { return }
         let alert = NSAlert()
         alert.messageText = "Install this fix?"
-        alert.informativeText = String(repair.summary.prefix(1500)) + "\n\nSora will rebuild and reopen."
+        alert.informativeText = String(repair.summary.prefix(1500)) + "\n\nWilma will rebuild and reopen."
         for title in ["Not Now", "Install Fix", "Show Files", "Discard"] { alert.addButton(withTitle: title) }
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
@@ -319,7 +329,7 @@ final class Panel: NSPanel {
     }
 
     func startListening(_ mode: Mode) {
-        if mode == .assist && Keys.inPasswordField { keys.reset(); flash("Sora stays out of password fields"); return }
+        if mode == .assist && Keys.inPasswordField { keys.reset(); flash("Wilma stays out of password fields"); return }
         let free = keys.handsFree, key = mode == .assist ? "right \u{2318}" : "left \u{2325}"
         isListening = true
         showHUD(.listening, "listening")
@@ -356,7 +366,7 @@ final class Panel: NSPanel {
         voice = Voice(); listening = nil; isListening = false; generation += 1
         keys.reset(); watcher?.stop()
         Doctor.report("recording-stuck", "A recording was asked for but the microphone had not opened 15 seconds later. Either Voice.start, or the recording before it, never returned.")
-        flash("Sora got stuck and has recovered. Please try again")
+        flash("Wilma got stuck and has recovered. Please try again")
         Doctor.repairNext()
     }
 
@@ -371,7 +381,7 @@ final class Panel: NSPanel {
     /// First run: nothing goes to Claude until you have said it may.
     func askAboutClaude() {
         let alert = NSAlert()
-        alert.messageText = "May Sora use Claude?"
+        alert.messageText = "May Wilma use Claude?"
         alert.informativeText = "Keep on this Mac: your voice, screen and answers stay here.\n\nUse Claude: better answers, but your request and a picture of the window you're using are sent to Anthropic.\n\nYou can change this in the menu at any time."
         alert.addButton(withTitle: "Keep on this Mac"); alert.addButton(withTitle: "Use Claude")
         NSApp.activate(ignoringOtherApps: true)
@@ -380,7 +390,7 @@ final class Panel: NSPanel {
         apply()
     }
 
-    /// Escape stops whatever Sora is doing before anything is pasted.
+    /// Escape stops whatever Wilma is doing before anything is pasted.
     func cancelAll() {
         keys.reset()
         guard hud.isVisible || chat.busy || panel.isVisible else { return }
@@ -454,7 +464,7 @@ final class Panel: NSPanel {
 
     func paste(_ text: String) {
         if testing { return }
-        // After a click in Sora's window the keyboard may still belong to it. Hand it back, unless you are typing there.
+        // After a click in Wilma's window the keyboard may still belong to it. Hand it back, unless you are typing there.
         if panel.isKeyWindow, (panel.firstResponder as? NSTextView)?.isEditable != true { panel.orderOut(nil); panel.orderFrontRegardless() }
         if !Keys.paste(text) { flash("copied. allow Accessibility to paste automatically") }
     }

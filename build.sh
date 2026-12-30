@@ -1,13 +1,13 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")"
-app="build/Sora.app"
+app="build/Wilma.app"
 flags=""
-name="${APP_NAME:-Sora}"
+name="${APP_NAME:-Wilma}"
 bundle="local.voiceassistant"
 source="$(pwd)"
 # "./build.sh test" makes a separate copy with test shortcuts; the installed app has none.
-if [ "$1" = test ]; then app="build-test/Sora.app"; flags="-D TESTHOOKS"; fi
+if [ "$1" = test ]; then app="build-test/Wilma.app"; flags="-D TESTHOOKS"; fi
 # "./build.sh release" makes the copy other people download. It leaves out this Mac's source folder, so self-repair stays off.
 if [ "$1" = release ]; then
   app="build-release/$name.app"; bundle="${BUNDLE_ID:-me.venugopinath.voiceassistant}"; source=""
@@ -28,16 +28,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>${VERSION:-1.0}</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
-<key>SoraSource</key><string>$source</string>
+<key>SourceFolder</key><string>$source</string>
 <key>NSMicrophoneUsageDescription</key><string>$name listens only while you hold Left Option or Right Command.</string>
 </dict></plist>
 PLIST
 if [ "$1" = release ]; then
-  codesign --force --options runtime --timestamp --entitlements Sora.entitlements --sign "$SIGN_ID" "$app"
+  codesign --force --options runtime --timestamp --entitlements Wilma.entitlements --sign "$SIGN_ID" "$app"
   exit
 fi
 # A stable signing identity keeps the Screen Recording permission across rebuilds.
 id=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
-# Hardened runtime stops other software injecting code to borrow Sora's permissions. The microphone needs an entitlement.
-codesign --force --options runtime --entitlements Sora.entitlements --sign "${id:--}" "$app"
+# Hardened runtime stops other software injecting code to borrow Wilma's permissions. The microphone needs an entitlement.
+codesign --force --options runtime --entitlements Wilma.entitlements --sign "${id:--}" "$app"
 echo "signed with ${id:-ad-hoc signature}"

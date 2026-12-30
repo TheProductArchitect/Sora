@@ -1,4 +1,4 @@
-// Copies text from Sora's windows as soon as you highlight it, or when you click a piece of text.
+// Copies text from Wilma's windows as soon as you highlight it, or when you click a piece of text.
 import AppKit
 import SwiftUI
 

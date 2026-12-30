@@ -1,4 +1,4 @@
-// What Sora did, encrypted on this Mac before it is written anywhere. One sealed line per request, one file per month.
+// What Wilma did, encrypted on this Mac before it is written anywhere. One sealed line per request, one file per month.
 import CryptoKit
 import Foundation
 import Security
@@ -12,7 +12,7 @@ struct Record: Codable, Identifiable {
 }
 
 enum History {
-    static let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sora/History")
+    static let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wilma/History")
 
     /// The chosen folder (for example on an external drive), or nil if it isn't available right now.
     static var chosen: URL? {
@@ -53,7 +53,7 @@ enum History {
         safe.tools = record.tools.map { Secrets.redact($0).text }
         guard let data = try? JSONEncoder().encode(safe), let sealed = try? AES.GCM.seal(data, using: key).combined else { return }
         let line = Data((sealed.base64EncodedString() + "\n").utf8)
-        let month = safe.date.formatted(.iso8601.year().month()) + ".sora"
+        let month = safe.date.formatted(.iso8601.year().month()) + ".wilma"
         for folder in [chosen, local].compactMap({ $0 }) where append(line, to: folder.appendingPathComponent(month)) { return }
     }
 
@@ -68,7 +68,8 @@ enum History {
 
     private static var files: [URL] {
         [chosen, local].compactMap { $0 }.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
-            .filter { $0.pathExtension == "sora" && !$0.lastPathComponent.hasPrefix("._") }
+            // .sora files are from before the app was renamed.
+            .filter { ["wilma", "sora"].contains($0.pathExtension) && !$0.lastPathComponent.hasPrefix("._") }
     }
 
     static func all() -> [Record] {

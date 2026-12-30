@@ -85,7 +85,7 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
     }
 
     func start(onLevel: @escaping @MainActor (CGFloat) -> Void, onText: @escaping @MainActor (String) -> Void) async throws {
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure(errorDescription: "Allow Microphone for Sora in System Settings") }
+        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure(errorDescription: "Allow Microphone for Wilma in System Settings") }
         let format = try await begin(onText)
         try Task.checkCancellation()
         let node = engine.inputNode, source = node.outputFormat(forBus: 0)

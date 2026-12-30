@@ -1,4 +1,4 @@
-// Notices freezes, crashes and stuck recordings, gets Sora going again, and has Claude Code prepare a fix.
+// Notices freezes, crashes and stuck recordings, gets Wilma going again, and has Claude Code prepare a fix.
 // Claude works on a copy of the source, without a shell. Nothing is installed until you agree.
 import AppKit
 import Synchronization
@@ -8,7 +8,7 @@ import Synchronization
         #if TESTHOOKS
         if let path = ProcessInfo.processInfo.environment["TEST_REPAIR"] { return URL(fileURLWithPath: path) }
         #endif
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sora/Repair")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wilma/Repair")
     }()
     nonisolated private static let incidents = folder.appendingPathComponent("incidents")
     nonisolated private static let trail = Mutex<[String]>([])
@@ -45,7 +45,7 @@ import Synchronization
     static func start() {
         try? FileManager.default.createDirectory(at: incidents, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         findCrash()
-        // Outlives Sora, and reopens it after a freeze or a crash but not after you quit.
+        // Outlives Wilma, and reopens it after a freeze or a crash but not after you quit.
         run("guard", ["\(getpid())", Bundle.main.bundlePath])
         watch()
         repairNext()
@@ -58,7 +58,7 @@ import Synchronization
         guard let seen, let files = try? FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
         let new = files.filter { $0.lastPathComponent.hasPrefix("VoiceAssistant-") && $0.pathExtension == "ips" && modified($0) > seen }
         guard let latest = new.max(by: { modified($0) < modified($1) }), let text = try? String(contentsOf: latest, encoding: .utf8) else { return }
-        report("crash", "Sora quit unexpectedly. The macOS crash report is below.", attach: text)
+        report("crash", "Wilma quit unexpectedly. The macOS crash report is below.", attach: text)
     }
     nonisolated private static func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
 
@@ -78,7 +78,7 @@ import Synchronization
 
     nonisolated private static func frozen() {
         let before = beats.load(ordering: .relaxed)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("sora-freeze-\(getpid()).txt")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("wilma-freeze-\(getpid()).txt")
         let sample = Process()
         sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
         sample.arguments = ["\(getpid())", "1", "-file", file.path]
@@ -106,7 +106,7 @@ import Synchronization
             .filter(\.hasDirectoryPath).sorted { $0.lastPathComponent > $1.lastPathComponent }.map(Repair.init)
     }
     static var ready: Repair? { all.first { $0.status == "ready" } }
-    static var source: String { Bundle.main.object(forInfoDictionaryKey: "SoraSource") as? String ?? "" }
+    static var source: String { Bundle.main.object(forInfoDictionaryKey: "SourceFolder") as? String ?? "" }
 
     /// Sends the newest new problem to Claude: each kind once a day, and three a day at most.
     static func repairNext() {

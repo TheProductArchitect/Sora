@@ -91,9 +91,9 @@ private struct YouSettings: View {
     var body: some View {
         Form {
             Section { TextField("Names", text: $names, prompt: Text("Ada Lovelace, Kubernetes, Xcode"), axis: .vertical).lineLimit(2...4) }
-                header: { Text("Words Sora should recognise") } footer: { Text("Separate with commas.") }
+                header: { Text("Words Wilma should recognise") } footer: { Text("Separate with commas.") }
             Section { TextField("Style", text: $style, prompt: Text("Keep it short and friendly. Sign off with my first name."), axis: .vertical).lineLimit(3...6) }
-                header: { Text("How you write") } footer: { Text("Used when Sora writes for you.") }
+                header: { Text("How you write") } footer: { Text("Used when Wilma writes for you.") }
         }
         .formStyle(.grouped)
     }
@@ -121,7 +121,7 @@ private struct HistorySettings: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: "/Volumes")
-        if panel.runModal() == .OK, let url = panel.url { folder = url.appendingPathComponent("Sora History").path }
+        if panel.runModal() == .OK, let url = panel.url { folder = url.appendingPathComponent("Wilma History").path }
     }
 }
 
@@ -147,7 +147,7 @@ private struct PrivacySettings: View {
             Section {
                 Toggle("Let Claude prepare fixes", isOn: $selfRepair).disabled(localOnly)
             } footer: {
-                Text("After a freeze, crash or stuck recording, Sora's source code and a technical report go to Anthropic. The report has no audio, screenshots or anything you said. You decide whether to install a fix.")
+                Text("After a freeze, crash or stuck recording, Wilma's source code and a technical report go to Anthropic. The report has no audio, screenshots or anything you said. You decide whether to install a fix.")
             }
             Section {
                 Toggle("Web search", isOn: $web)
@@ -169,7 +169,7 @@ private struct PrivacySettings: View {
                     }
                 }
                 Button("Add App…", action: add)
-            } header: { Text("Never look at these apps") } footer: { Text("Sora also stays out of password fields.") }
+            } header: { Text("Never look at these apps") } footer: { Text("Wilma also stays out of password fields.") }
         }
         .formStyle(.grouped)
         .onChange(of: localOnly) { changed() }
