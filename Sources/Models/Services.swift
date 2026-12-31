@@ -18,7 +18,9 @@ struct Service: Identifiable, Equatable {
     ]
     /// A Whisper server you run yourself. Apart from the others because it only transcribes.
     static let whisper = Service(id: "whisper", name: "Your own server", home: "http://127.0.0.1:8080/v1", speech: "whisper-1")
-    static var transcribers: [Service] { answers.filter { !$0.speech.isEmpty } + [whisper] }
+    /// Whisper run by Wilma itself. See Whisper.swift.
+    static let mac = Service(id: "whisper-mac", name: "Whisper, on this Mac", speech: "whisper")
+    static var transcribers: [Service] { [mac] + answers.filter { !$0.speech.isEmpty } + [whisper] }
 
     // MARK: What you chose
 
@@ -33,6 +35,7 @@ struct Service: Identifiable, Equatable {
     }
     private static func thisMac(_ host: String) -> Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host.lowercased()) }
     var isLocal: Bool {
+        if self == Service.mac { return true }
         #if TESTHOOKS
         if ProcessInfo.processInfo.environment["TEST_CLOUD"] != nil { return false }
         #endif
@@ -45,6 +48,7 @@ struct Service: Identifiable, Equatable {
 
     /// Why this can't be used yet, or nil if it can.
     func problem(speaking: Bool = false) -> String? {
+        if self == Service.mac { return Whisper.problem }
         if url == nil { return "\(called) needs an address that starts with https." }
         if !isLocal && !Pref.flag("otherCloud") { return "Other cloud services are off. Turn them on in Settings > Models." }
         if !isLocal && key.isEmpty { return "Add your \(called) key in Settings > Models." }
@@ -178,8 +182,23 @@ struct Service: Identifiable, Equatable {
         }
     }
 
+    /// Transcribes again what Apple already heard. Whisper sometimes repeats one phrase and drops the rest, so a result missing much of it is refused.
+    func improve(_ heard: String, _ sound: Data) async throws -> String {
+        let text = try await transcribe(sound)
+        // Counted in groups of three letters, which works in languages without spaces too.
+        func variety(_ text: String) -> Int { let c = Array(text.lowercased()); return c.count < 3 ? 0 : Set((0...c.count - 3).map { String(c[$0..<$0 + 3]) }).count }
+        if text.isEmpty || (heard.count > 100 && (text.count * 3 < heard.count || variety(text) * 2 < variety(heard))) {
+            throw Failure(errorDescription: (self == Service.mac ? "Whisper" : called) + " missed some of that.")
+        }
+        return text
+    }
+
     /// Turns a recording into text.
-    func transcribe(_ sound: Data) async throws -> String {
+    private func transcribe(_ sound: Data) async throws -> String {
+        let chosen = Pref.text("language"), locale = chosen.isEmpty ? Locale.current : Locale(identifier: chosen)
+        let language = locale.language.languageCode?.identifier
+        let names = Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } }
+        if self == Service.mac { return try await Whisper.transcribe(sound, language: language, names: names.joined(separator: ", ")) }
         // The limit OpenAI and Groq set, which is about 13 minutes.
         guard sound.count < 25_000_000 else { throw Failure(errorDescription: "That was too long for \(called).") }
         var request = try request("audio/transcriptions"), body = Data()
@@ -188,9 +207,7 @@ struct Service: Identifiable, Equatable {
         let model = self.model.isEmpty || self != Service.whisper ? speech : self.model
         field("model", model); field("response_format", "json")
         let newer = model == "gpt-transcribe"   // takes lists where the others take one value
-        let chosen = Pref.text("language"), locale = chosen.isEmpty ? Locale.current : Locale(identifier: chosen)
-        if let language = locale.language.languageCode?.identifier, language.count == 2 { field(newer ? "languages[]" : "language", language) }
-        let names = Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } }
+        if let language, language.count == 2 { field(newer ? "languages[]" : "language", language) }
         if newer { names.forEach { field("keywords[]", $0) } } else if !names.isEmpty { field("prompt", names.joined(separator: ", ")) }
         body.append(Data("--\(edge)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
         body.append(sound); body.append(Data("\r\n--\(edge)--\r\n".utf8))

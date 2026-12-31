@@ -439,7 +439,7 @@ final class Panel: NSPanel {
                 // Apple's words are what you saw while speaking, and what you get if the service can't be reached.
                 if !words.isEmpty, let recording, let service = Service.transcriber {
                     showHUD(.thinking, service.isLocal ? "transcribing" : "\u{2601}\u{FE0E} transcribing with \(service.called)")
-                    let asking = Task { try await service.transcribe(recording) }
+                    let asking = Task { [words] in try await service.improve(words, recording) }
                     transcribing = asking
                     do { words = try await asking.value } catch { problem = error.localizedDescription + " Used Apple's transcription." }
                     if number != generation { return }
@@ -579,6 +579,12 @@ final class Panel: NSPanel {
         let env = ProcessInfo.processInfo.environment
         if let folder = env["TEST_PICKER"] { return await testPicker(folder) }
         if let folder = env["TEST_SETTINGS"] { return await testSettings(folder) }
+        if env["TEST_DOWNLOAD"] != nil {
+            var seen: [Int] = []
+            do { try await Whisper.download(Whisper.model) { seen.append(Int($0 * 100)) }; print("downloaded, ready: \(Whisper.model.here), progress: \(seen)") }
+            catch { print("download:", error.localizedDescription) }
+            fflush(stdout); return NSApp.terminate(nil)
+        }
         if env["TEST_MODELS"] != nil {
             for service in Service.answers + [Service.whisper] {
                 print("\(service.id): \(service.problem() ?? "ready") | sees pictures: \(service.seesPictures)")
@@ -600,7 +606,7 @@ final class Panel: NSPanel {
             if let sound = voice.recording, let service = Service.transcriber {
                 print("apple heard: \(spoken) | recording: \(sound.count) bytes")
                 if let folder = env["TEST_WAV"] { try sound.write(to: URL(fileURLWithPath: folder)) }
-                do { spoken = try await service.transcribe(sound) } catch { print("service:", error.localizedDescription) }
+                do { spoken = try await service.improve(spoken, sound) } catch { print("service:", error.localizedDescription) }
             }
             localModels = await Ollama.installed() ?? []
             print(String(format: "heard in %.2fs: %@", Date().timeIntervalSince(start), spoken))
@@ -623,7 +629,7 @@ final class Panel: NSPanel {
 
     /// Saves a picture of the Models and Voice settings for each service.
     func testSettings(_ folder: String) async {
-        for (tab, key, ids) in [("models", "serviceShown", Service.answers.map(\.id)), ("voice", "speech", ["apple", "openai", "groq", "whisper"])] {
+        for (tab, key, ids) in [("models", "serviceShown", Service.answers.map(\.id)), ("voice", "speech", ["apple", "whisper-mac", "openai", "groq", "whisper"])] {
             for id in ids {
                 Pref.store.set(tab, forKey: "settingsTab"); Pref.store.set(id, forKey: key)
                 openSettings()
