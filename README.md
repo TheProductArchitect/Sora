@@ -31,11 +31,12 @@ Models that can't see pictures get the words on your screen, read by your Mac.
 
 ## Transcription
 Apple's transcribers are used unless you change it, and nothing you say leaves your Mac. In Settings > Voice you can pick from over 60 languages and regions, or have
-recordings transcribed by OpenAI, by Whisper on Groq, or by a Whisper server you run yourself. For example, with whisper.cpp:
+recordings transcribed by something else:
+- **Whisper, on this Mac.** Run `brew install whisper-cpp`, then download a model in Settings (148 to 574 MB). Nothing leaves your Mac.
+- **OpenAI, or Whisper on Groq,** with your own API key.
+- **A server you run yourself,** for example `whisper-server -m ggml-large-v3-turbo.bin --inference-path /v1/audio/transcriptions`.
 
-    whisper-server -m ggml-large-v3-turbo.bin --inference-path /v1/audio/transcriptions
-
-If the service can't be reached, you get Apple's transcription instead.
+If one of these fails, you get Apple's transcription instead.
 
 ## Security alerts
 If netwatch, a separate local security monitor, is installed in `~/netwatch`, its alerts are under Netwatch in the menu, with a count of new ones beside the icon.
