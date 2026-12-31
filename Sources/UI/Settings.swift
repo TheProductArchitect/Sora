@@ -11,7 +11,7 @@ enum Pref {
     static let defaults: [String: Any] = [
         "corner": "topRight", "windowSize": "regular", "textSize": 15.0, "appearance": "system", "accent": "mono",
         "glass": true, "pillPosition": "bottom", "showWords": true, "clearOnClose": false,
-        "localOnly": true, "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
+        "localOnly": true, "otherCloud": false, "language": "", "speech": "apple", "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
         "excluded": ["com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop"],
     ]
     static func register() { store.register(defaults: defaults) }
@@ -35,14 +35,18 @@ enum Pref {
 
 struct SettingsView: View {
     var changed: () -> Void
+    var getLanguage: () async -> String?
+    @AppStorage("settingsTab", store: Pref.store) private var tab = "look"
     var body: some View {
-        TabView {
-            LookSettings(changed: changed).tabItem { Label("Appearance", systemImage: "paintbrush") }
-            YouSettings().tabItem { Label("You", systemImage: "person") }
-            PrivacySettings(changed: changed).tabItem { Label("Privacy", systemImage: "lock") }
-            HistorySettings().tabItem { Label("History", systemImage: "clock") }
+        TabView(selection: $tab) {
+            LookSettings(changed: changed).tabItem { Label("Appearance", systemImage: "paintbrush") }.tag("look")
+            YouSettings().tabItem { Label("You", systemImage: "person") }.tag("you")
+            ModelSettings().tabItem { Label("Models", systemImage: "cpu") }.tag("models")
+            VoiceSettings(getLanguage: getLanguage).tabItem { Label("Voice", systemImage: "waveform") }.tag("voice")
+            PrivacySettings(changed: changed).tabItem { Label("Privacy", systemImage: "lock") }.tag("privacy")
+            HistorySettings().tabItem { Label("History", systemImage: "clock") }.tag("history")
         }
-        .frame(width: 520, height: 520)
+        .frame(width: 560, height: 560)
     }
 }
 
@@ -141,8 +145,8 @@ private struct PrivacySettings: View {
             Section {
                 Toggle("Keep Claude off", isOn: $localOnly)
             } footer: {
-                Text(localOnly ? "Your voice, screen and answers are handled by models on this Mac."
-                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Voice is transcribed on this Mac.")
+                Text(localOnly ? "Nothing goes to Claude. Other cloud services have their own switch, in Models."
+                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Settings > Voice decides who transcribes.")
             }
             Section {
                 Toggle("Let Claude prepare fixes", isOn: $selfRepair).disabled(localOnly)
@@ -153,10 +157,10 @@ private struct PrivacySettings: View {
                 Toggle("Web search", isOn: $web)
                 Toggle("Ask before searching", isOn: $askSearch).disabled(!web)
             } footer: {
-                Text("Only when you ask, for example \u{201C}fact check this\u{201D}. Search terms, which may come from what's on screen, go to DuckDuckGo, and the pages found are downloaded. With web search off and Claude off, nothing you say or see is sent anywhere.")
+                Text("Only when you ask, for example \u{201C}fact check this\u{201D}. Search terms, which may come from what's on screen, go to DuckDuckGo, and the pages found are downloaded. With web search, Claude and other cloud services all off, nothing you say or see is sent anywhere.")
             }
             Section("Screen") {
-                Toggle("Black out secrets before anything goes to Claude", isOn: $hideSecrets)
+                Toggle("Black out secrets before anything goes to the cloud", isOn: $hideSecrets)
                 Toggle("Allow \u{201C}whole screen\u{201D} requests", isOn: $wholeScreen)
                 Toggle("Forget the conversation when the window closes", isOn: $clearOnClose)
             }

@@ -1,4 +1,4 @@
-// Talking to Claude Code and Ollama, streaming the answer as it is written.
+// Talking to Claude Code and Ollama (Services.swift has the rest), streaming the answer as it is written.
 import Foundation
 
 let systemPrompt = """
@@ -99,11 +99,9 @@ enum Ollama {
         return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    struct Local: Identifiable, Equatable { let name: String, bytes: Int64; var id: String { name } }
+    struct Local: Identifiable, Equatable { let name: String, bytes: Int64, vision: Bool; var id: String { name } }
 
-    static func visionModels() async -> [String] { await installed()?.map(\.name) ?? [] }
-
-    /// Models on this Mac that can read a screenshot. nil means Ollama is not running.
+    /// Models on this Mac that can answer, those that see pictures first. nil means Ollama is not running.
     static func installed() async -> [Local]? {
         guard let tags = try? await json(URLRequest(url: base.appendingPathComponent("api/tags"), timeoutInterval: 5)),
               let list = tags["models"] as? [[String: Any]] else { return nil }
@@ -111,12 +109,12 @@ enum Ollama {
         for item in list {
             guard let name = item["name"] as? String else { continue }
             if let info = try? await json(post("api/show", ["model": name])),
-               (info["capabilities"] as? [String])?.contains("vision") == true,
+               let skills = info["capabilities"] as? [String], skills.contains("completion"),
                info["remote_host"] == nil, info["remote_model"] == nil, !name.hasSuffix("cloud") {
-                found.append(Local(name: name, bytes: (item["size"] as? NSNumber)?.int64Value ?? 0))
+                found.append(Local(name: name, bytes: (item["size"] as? NSNumber)?.int64Value ?? 0, vision: skills.contains("vision")))
             }
         }
-        return found
+        return found.filter(\.vision) + found.filter { !$0.vision }
     }
 
     /// Downloads a model, reporting how much is done from 0 to 1.
@@ -139,11 +137,11 @@ enum Ollama {
         throw Failure(errorDescription: "Ollama closed the connection.")
     }
 
-    static func stream(_ turns: [(String, String)], image: Data, model: String, onText: @escaping @MainActor (String) -> Void) async throws {
+    static func stream(_ turns: [(String, String)], image: Data?, model: String, onText: @escaping @MainActor (String) -> Void) async throws {
         var messages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
         for (index, turn) in turns.enumerated() {
             var message: [String: Any] = ["role": turn.0, "content": turn.1]
-            if index == 0 { message["images"] = [image.base64EncodedString()] }
+            if index == 0, let image { message["images"] = [image.base64EncodedString()] }
             messages.append(message)
         }
         let request = try post("api/chat", ["model": model, "messages": messages, "stream": true, "think": false,
