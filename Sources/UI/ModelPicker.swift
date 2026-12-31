@@ -1,8 +1,8 @@
-// Choosing the model that answers on this Mac: one you already have, a download, or none.
+// Choosing the model that answers on this Mac: one you already have, a download, any other from ollama.com, or none.
 import AppKit
 import SwiftUI
 
-/// A model Ollama can download. All of these can read a screenshot, which every request needs.
+/// A model Ollama can download. All of these can see a screenshot. Models that can't are given the words on it.
 struct ModelOffer: Identifiable {
     let id, title, detail: String, gigabytes, memory: Int
     static let all = [
@@ -25,6 +25,9 @@ struct ModelOffer: Identifiable {
     @Published var phase = Phase.checking
     @Published var installed: [Ollama.Local] = []
     @Published var selected = ""
+    @Published var other = ""          // a model typed in by name
+    static let typed = "(typed)"
+    var name: String { selected == Self.typed ? other.trimmingCharacters(in: .whitespaces) : selected }
     @Published var progress = 0.0
     @Published var error = ""
     /// Called with the chosen model once it is ready to use.
@@ -42,6 +45,8 @@ struct ModelOffer: Identifiable {
 
     /// False when nothing is picked, or this Mac has no room for it.
     var usable: Bool {
+        // Ollama's "cloud" models don't run on this Mac.
+        if selected == Self.typed { return !name.isEmpty && !name.hasSuffix("cloud") }
         guard let offer = offers.first(where: { $0.id == selected }) else { return !selected.isEmpty }
         return offer.problem(memory: memory, free: free) == nil
     }
@@ -57,7 +62,7 @@ struct ModelOffer: Identifiable {
         }
         if phase == .downloading { return }
         installed = found; phase = .ready
-        let choices = found.map(\.name) + offers.map(\.id)
+        let choices = found.map(\.name) + offers.map(\.id) + [Self.typed]
         if !choices.contains(selected) {
             selected = found.first { $0.name == Pref.localModel }?.name ?? found.first?.name ?? ModelOffer.recommended(memory: memory)
         }
@@ -65,8 +70,8 @@ struct ModelOffer: Identifiable {
 
     func use() {
         error = ""
-        if installed.contains(where: { $0.name == selected }) { return chosen(selected) }
-        let name = selected
+        let name = name.contains(":") ? name : name + ":latest"   // the full name Ollama lists it under
+        if installed.contains(where: { $0.name == name }) { return chosen(name) }
         phase = .downloading; progress = 0
         download = Task {
             do {
@@ -74,6 +79,7 @@ struct ModelOffer: Identifiable {
                 try Task.checkCancellation()
                 phase = .ready
                 await refresh()
+                guard installed.contains(where: { $0.name == name }) else { throw Failure(errorDescription: "\(name) can't answer questions on this Mac.") }
                 chosen(name)
             } catch {
                 phase = .ready
@@ -101,7 +107,7 @@ struct ModelPicker: View {
             case .ready, .downloading: list.disabled(model.phase == .downloading)
             }
             if model.phase == .downloading {
-                ProgressView(value: model.progress) { Text("Downloading \(model.selected)") } currentValueLabel: { Text("\(Int(model.progress * 100))%").monospacedDigit() }
+                ProgressView(value: model.progress) { Text("Downloading \(model.name)") } currentValueLabel: { Text("\(Int(model.progress * 100))%").monospacedDigit() }
             }
             if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
@@ -123,7 +129,7 @@ struct ModelPicker: View {
         VStack(alignment: .leading, spacing: 8) {
             if !model.installed.isEmpty {
                 Text("Already on this Mac").font(.headline)
-                ForEach(model.installed) { row($0.name, $0.name, "\(Self.size($0.bytes)). No download needed.", nil) }
+                ForEach(model.installed) { row($0.name, $0.name, "\(Self.size($0.bytes)). No download needed." + ($0.vision ? "" : " Reads the words on your screen, not pictures."), nil) }
             }
             if !model.offers.isEmpty {
                 Text(model.installed.isEmpty ? "Download one" : "Or download another").font(.headline).padding(.top, model.installed.isEmpty ? 0 : 6)
@@ -132,6 +138,11 @@ struct ModelPicker: View {
                     row(offer.id, "\(offer.title) \u{00B7} about \(offer.gigabytes) GB" + (best ? " \u{00B7} suggested for this Mac" : ""),
                         "\(offer.detail) (\(offer.id))", offer.problem(memory: model.memory, free: model.free))
                 }
+            }
+            row(PickerModel.typed, "Any other open model", "Type its name from ollama.com/library.", nil)
+            if model.selected == PickerModel.typed {
+                TextField("Model name", text: $model.other, prompt: Text("gemma3:4b or deepseek-r1:8b")).textFieldStyle(.roundedBorder).labelsHidden()
+                if model.name.hasSuffix("cloud") { Text("That one runs in Ollama's cloud, not on this Mac.").font(.callout).foregroundStyle(.red) }
             }
         }
     }

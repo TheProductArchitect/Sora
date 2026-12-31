@@ -21,9 +21,11 @@ final class Panel: NSPanel {
     var voice = Voice()                // replaced if a recording gets stuck
     var hud: Panel!, listening: Task<Void, Error>?, watcher: Watcher?
     var historyWindow: NSWindow?, settings: NSWindow?, pickerWindow: NSWindow?, panel: Panel!, item: NSStatusItem!
-    var image = Data(), choice = "auto", task: Task<Void, Never>?, locals: [String] = []
+    var image = Data(), choice = "auto", task: Task<Void, Never>?, localModels: [Ollama.Local] = []
+    var locals: [String] { localModels.map(\.name) }
     let picker = PickerModel()
     var isListening = false            // from the moment the pill appears until you finish or cancel
+    var transcribing: Task<String, Error>?   // a service turning your recording into text
     var generation = 0                 // goes up on cancel, so late results are thrown away
     var approval: CheckedContinuation<Bool, Never>?
     var lastDictation = ""             // shown in the menu, ready to copy
@@ -40,8 +42,8 @@ final class Panel: NSPanel {
         set { UserDefaults.standard.set(newValue, forKey: "enabled") }
     }
     var menuChoice: String {
-        get { UserDefaults.standard.string(forKey: "model") ?? "auto" }
-        set { UserDefaults.standard.set(newValue, forKey: "model") }
+        get { Pref.store.string(forKey: "model") ?? "auto" }
+        set { Pref.store.set(newValue, forKey: "model") }
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -87,7 +89,7 @@ final class Panel: NSPanel {
             MainActor.assumeIsolated { self?.showAlertCount(); self?.refreshOpenMenu() }
         }
         alerts.tolerance = 2; RunLoop.main.add(alerts, forMode: .common)
-        Task { locals = await Ollama.visionModels() }
+        Task { localModels = await Ollama.installed() ?? [] }
         if !testing {
             Doctor.changed = { [weak self] in if Doctor.ready != nil { self?.flash("a fix is ready. see Wilma's menu") } }
             Doctor.start()
@@ -134,6 +136,10 @@ final class Panel: NSPanel {
         menu.addItem(SwitchRow.item("Handy", "Takes over Left Option dictation", Handy.isRunning) { Handy.set($0) })
         menu.addItem(SwitchRow.item("Claude", "Sends your request and window to Anthropic", !Pref.localOnly) { [weak self] on in
             Pref.store.set(!on, forKey: "localOnly"); self?.apply() })
+        let clouds = Service.answers.filter { !$0.isLocal && !$0.key.isEmpty }
+        if !clouds.isEmpty {
+            menu.addItem(SwitchRow.item("Other cloud services", "Lets you pick " + clouds.map(\.name).formatted(.list(type: .or)), Pref.flag("otherCloud")) { Pref.store.set($0, forKey: "otherCloud") })
+        }
         menu.addItem(SwitchRow.item("Web search", "Only when you ask", Pref.flag("web")) { Pref.store.set($0, forKey: "web") })
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Model"))
@@ -141,7 +147,13 @@ final class Panel: NSPanel {
             let entry = NSMenuItem(title: name, action: #selector(pick), keyEquivalent: "")
             entry.target = self; entry.state = name == menuChoice ? .on : .off; menu.addItem(entry)
         }
+        for service in Service.answers where service.problem() == nil {
+            let entry = NSMenuItem(title: "\(service.name) \u{00B7} \(service.model)", action: #selector(pick), keyEquivalent: "")
+            entry.representedObject = "service:" + service.id
+            entry.target = self; entry.state = "service:" + service.id == menuChoice ? .on : .off; menu.addItem(entry)
+        }
         let choose = NSMenuItem(title: "Choose Local Model\u{2026}", action: #selector(chooseModel), keyEquivalent: ""); choose.target = self; menu.addItem(choose)
+        let more = NSMenuItem(title: "Other Services\u{2026}", action: #selector(openServices), keyEquivalent: ""); more.target = self; menu.addItem(more)
         menu.addItem(.separator())
         netwatchItem = nil; showNetwatch(in: menu)
         if Doctor.ready != nil {
@@ -161,7 +173,7 @@ final class Panel: NSPanel {
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "Quit Wilma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        Task { locals = await Ollama.visionModels() }
+        Task { localModels = await Ollama.installed() ?? [] }
     }
     /// Adds netwatch's line to the end of the menu, or swaps it for a fresh one if it is already there.
     func showNetwatch(in menu: NSMenu) {
@@ -203,7 +215,7 @@ final class Panel: NSPanel {
         guard let command = sender.representedObject as? String else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string)
     }
-    @objc func pick(_ sender: NSMenuItem) { menuChoice = sender.title; prepare() }
+    @objc func pick(_ sender: NSMenuItem) { menuChoice = sender.representedObject as? String ?? sender.title; prepare() }
     @objc func copyDictation() {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastDictation, forType: .string)
     }
@@ -228,9 +240,10 @@ final class Panel: NSPanel {
                            model: chat.modelName, app: destination?.app ?? "", seconds: Date().timeIntervalSince(start), tools: tools))
     }
 
+    @objc func openServices() { Pref.store.set("models", forKey: "settingsTab"); openSettings() }
     @objc func openSettings() {
         if settings == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView { [weak self] in self?.apply() }))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() })))
             window.title = "Wilma Settings"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
             window.center(); settings = window
         }
@@ -256,7 +269,7 @@ final class Panel: NSPanel {
                 // A different local model picked in the menu would win over this one.
                 if menuChoice != "auto" && claudeModels[menuChoice] == nil { menuChoice = "auto" }
                 pickerWindow?.close()
-                Task { self.locals = await Ollama.visionModels() }
+                Task { self.localModels = await Ollama.installed() ?? [] }
             }
             let window = NSWindow(contentViewController: NSHostingController(rootView: ModelPicker(model: picker) { [weak self] in self?.pickerWindow?.close() }))
             window.title = "Choose a Model"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
@@ -329,7 +342,8 @@ final class Panel: NSPanel {
     }
 
     func startListening(_ mode: Mode) {
-        if mode == .assist && Keys.inPasswordField { keys.reset(); flash("Wilma stays out of password fields"); return }
+        // A recording that would be sent away never starts in a password field.
+        if (mode == .assist || Service.transcriber?.isLocal == false) && Keys.inPasswordField { keys.reset(); flash("Wilma stays out of password fields"); return }
         let free = keys.handsFree, key = mode == .assist ? "right \u{2318}" : "left \u{2325}"
         isListening = true
         showHUD(.listening, "listening")
@@ -394,7 +408,7 @@ final class Panel: NSPanel {
     func cancelAll() {
         keys.reset()
         guard hud.isVisible || chat.busy || panel.isVisible else { return }
-        generation += 1; task?.cancel(); decide(false); chat.busy = false
+        generation += 1; task?.cancel(); transcribing?.cancel(); decide(false); chat.busy = false
         cancelListening()
         if panel.isVisible { dismiss() }
     }
@@ -408,16 +422,31 @@ final class Panel: NSPanel {
         let current = voice
         Doctor.note("recording ended")
         let finishing = Task {
-            do { try await started?.value; let text = try await current.finish(); Doctor.note("transcription finished"); return text }
+            do {
+                try await started?.value
+                let text = try await current.finish()
+                Doctor.note("transcription finished")
+                return (text, current.recording)
+            }
             catch { await current.cancel(); throw error }
         }
         listening = Task { _ = try? await finishing.value }
         Task {
             do {
-                let spoken = Speech_.clean(try await finishing.value)
+                var (words, recording) = try await finishing.value
                 if number != generation { return }
+                var problem = ""
+                // Apple's words are what you saw while speaking, and what you get if the service can't be reached.
+                if !words.isEmpty, let recording, let service = Service.transcriber {
+                    showHUD(.thinking, service.isLocal ? "transcribing" : "\u{2601}\u{FE0E} transcribing with \(service.called)")
+                    let asking = Task { try await service.transcribe(recording) }
+                    transcribing = asking
+                    do { words = try await asking.value } catch { problem = error.localizedDescription + " Used Apple's transcription." }
+                    if number != generation { return }
+                }
+                let spoken = Speech_.clean(words)
                 if spoken.isEmpty { hideHUD() }
-                else if mode == .dictate { hideHUD(); dictate(spoken) }
+                else if mode == .dictate { hideHUD(); dictate(spoken); if !problem.isEmpty { flash(problem) } }
                 else { await handle(spoken, watching) }
             } catch {
                 if number == generation { flash(error.localizedDescription) }
@@ -549,19 +578,34 @@ final class Panel: NSPanel {
     func runTest() async {
         let env = ProcessInfo.processInfo.environment
         if let folder = env["TEST_PICKER"] { return await testPicker(folder) }
+        if let folder = env["TEST_SETTINGS"] { return await testSettings(folder) }
+        if env["TEST_MODELS"] != nil {
+            for service in Service.answers + [Service.whisper] {
+                print("\(service.id): \(service.problem() ?? "ready") | sees pictures: \(service.seesPictures)")
+            }
+            do { print("models:", try await Service.answers.last!.models()) } catch { print("models:", error.localizedDescription) }
+            print("ollama:", await Ollama.installed()?.map { "\($0.name) \($0.vision)" } ?? [], "languages:", await Voice.languages().count)
+            fflush(stdout); return NSApp.terminate(nil)
+        }
         guard let path = env["TEST_AUDIO"] else { return NSApp.terminate(nil) }
         do {
             if env["TEST_TIMING"] != nil {
                 for _ in 1...3 { try await voice.timeFirstWords(file: URL(fileURLWithPath: path)); try await Task.sleep(for: .seconds(1)) }
                 fflush(stdout); return NSApp.terminate(nil)
             }
-            if Pref.localModel.isEmpty { Pref.store.set(await Ollama.visionModels().first ?? "", forKey: "localModel") }
+            if Pref.localModel.isEmpty { Pref.store.set(await Ollama.installed()?.first?.name ?? "", forKey: "localModel") }
             let start = Date()
             if env["TEST_FRONT"] != nil { destination = Target(pid: 1, app: env["TEST_FRONT"]!, element: nil, title: "") }
-            let spoken = try await voice.transcribe(file: URL(fileURLWithPath: path))
+            var spoken = try await voice.transcribe(file: URL(fileURLWithPath: path))
+            if let sound = voice.recording, let service = Service.transcriber {
+                print("apple heard: \(spoken) | recording: \(sound.count) bytes")
+                if let folder = env["TEST_WAV"] { try sound.write(to: URL(fileURLWithPath: folder)) }
+                do { spoken = try await service.transcribe(sound) } catch { print("service:", error.localizedDescription) }
+            }
+            localModels = await Ollama.installed() ?? []
             print(String(format: "heard in %.2fs: %@", Date().timeIntervalSince(start), spoken))
             choice = env["TEST_MODEL"] ?? "auto"
-            UserDefaults.standard.set(choice, forKey: "model")
+            menuChoice = choice
             let watching = env["TEST_SCROLL"] != nil ? Watcher() : nil
             watching?.start { _ in }
             if watching != nil { try await Task.sleep(for: .seconds(4)) }
@@ -572,9 +616,26 @@ final class Panel: NSPanel {
             if let turn = chat.turns.first, !turn.searched.isEmpty { print("searched: \(turn.searched)\nsources: \(turn.sources.map { $0.host ?? "" })") }
             print(String(format: "done in %.2fs, %@: %@", Date().timeIntervalSince(start), chat.busy ? "busy" : (panel.isVisible ? "window" : "paste"), (chat.turns.first?.answer ?? "") + " | " + (chat.turns.first?.note ?? "")))
         } catch { print("error:", error) }
-        UserDefaults.standard.set("auto", forKey: "model")
+        menuChoice = "auto"
         fflush(stdout)
         try? await Task.sleep(for: .seconds(1)); NSApp.terminate(nil)
+    }
+
+    /// Saves a picture of the Models and Voice settings for each service.
+    func testSettings(_ folder: String) async {
+        for (tab, key, ids) in [("models", "serviceShown", Service.answers.map(\.id)), ("voice", "speech", ["apple", "openai", "groq", "whisper"])] {
+            for id in ids {
+                Pref.store.set(tab, forKey: "settingsTab"); Pref.store.set(id, forKey: key)
+                openSettings()
+                try? await Task.sleep(for: .milliseconds(700))
+                if let view = settings?.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(tab)-\(id).png"))
+                }
+                settings?.close(); settings = nil
+            }
+        }
+        NSApp.terminate(nil)
     }
 
     /// Drives the model picker against a pretend Ollama and saves a picture of each step.
@@ -594,7 +655,7 @@ final class Panel: NSPanel {
         await picker.refresh(); await picture("1-start")
         print("phase: \(picker.phase) | installed: \(picker.installed.map(\.name)) | selected: \(picker.selected)")
         if picker.phase == .ready {
-            if let want = ProcessInfo.processInfo.environment["TEST_PICK"] { picker.selected = want }
+            if let want = ProcessInfo.processInfo.environment["TEST_PICK"] { picker.selected = want; picker.other = ProcessInfo.processInfo.environment["TEST_OTHER"] ?? "" }
             picker.use(); await picture("2-downloading")
             print("then: \(picker.phase), \(Int(picker.progress * 100))%")
             if ProcessInfo.processInfo.environment["TEST_STOP"] != nil { picker.stop() }
@@ -700,17 +761,13 @@ final class Panel: NSPanel {
         }
         let prompt = turns.count == 1 ? "Spoken request: " + turns[0].1
             : "Conversation so far:\n" + turns.map { "\($0.0): \($0.1)" }.joined(separator: "\n\n") + "\n\nAnswer the last user message."
+        if let service = Service.picked(choice) { return try await generate(prompt, with: service, onText) }
+        if choice.hasPrefix("service:") { throw Failure(errorDescription: "Choose a model in the menu.") }
         var cloud = Pref.localOnly ? nil : claudeModels[choice] ?? (choice == "auto" ? "sonnet" : nil)
         var safeImage = image, safePrompt = prompt
         if cloud != nil && Pref.flag("hideSecrets") {
             do {
-                let original = image
-                let checked = try await Task.detached { try Secrets.redact(jpeg: original) }.value
-                let words = Secrets.redact(prompt)
-                safeImage = checked.data; safePrompt = words.text
-                if checked.count + words.count > 0, let last = chat.turns.indices.last, !chat.turns[last].note.contains("hidden") {
-                    chat.turns[last].note += (chat.turns[last].note.isEmpty ? "" : " ") + "secrets hidden before sending to Claude."
-                }
+                (safePrompt, safeImage) = try await hideSecrets(prompt, for: "Claude")
             } catch { cloud = nil }
         }
         if let alias = cloud {
@@ -725,7 +782,39 @@ final class Panel: NSPanel {
         if name.isEmpty { throw Failure(errorDescription: "Choose a model first: open the menu bar icon and click Choose Local Model.") }
         chat.modelName = "on this mac · " + name
         if hud.isVisible && !isListening { hudModel.text = "thinking on this Mac" }
+        // Models that can't see get the words on the screen instead.
+        if localModels.first(where: { $0.name == name })?.vision == false {
+            let seen = image, words = try await Task.detached { try Secrets.words(jpeg: seen) }.value
+            return try await Ollama.stream([(turns[0].0, turns[0].1 + words)] + turns.dropFirst(), image: nil, model: name, onText: onText)
+        }
         try await Ollama.stream(turns, image: image, model: name, onText: onText)
+    }
+
+    /// Blacks out secrets in the picture and the words. Throws rather than let anything through unchecked.
+    func hideSecrets(_ prompt: String, for name: String) async throws -> (String, Data) {
+        let original = image
+        let checked = try await Task.detached { try Secrets.redact(jpeg: original) }.value
+        let words = Secrets.redact(prompt)
+        if checked.count + words.count > 0, let last = chat.turns.indices.last, !chat.turns[last].note.contains("hidden") {
+            chat.turns[last].note += (chat.turns[last].note.isEmpty ? "" : " ") + "secrets hidden before sending to \(name)."
+        }
+        return (words.text, checked.data)
+    }
+
+    /// Answers with a service you set up. It never quietly falls back to another one.
+    func generate(_ prompt: String, with service: Service, _ onText: @escaping @MainActor (String) -> Void) async throws {
+        if let problem = service.problem() { throw Failure(errorDescription: problem) }
+        var prompt = prompt, picture = image
+        if !service.isLocal && Pref.flag("hideSecrets") { (prompt, picture) = try await hideSecrets(prompt, for: service.called) }
+        let sees = service.seesPictures
+        if !sees {
+            let seen = picture, words = try await Task.detached { try Secrets.words(jpeg: seen) }.value
+            prompt += service.isLocal || !Pref.flag("hideSecrets") ? words : Secrets.redact(words).text
+        }
+        try Task.checkCancellation()
+        chat.modelName = (service.isLocal ? "on this mac \u{00B7} " : service.called.lowercased() + " \u{00B7} ") + service.model
+        if hud.isVisible && !isListening { hudModel.text = service.isLocal ? "thinking on this Mac" : "\u{2601}\u{FE0E} sending to \(service.called)" }
+        try await service.stream(prompt, image: sees ? picture : nil, onText: onText)
     }
 }
 
