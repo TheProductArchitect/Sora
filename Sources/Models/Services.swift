@@ -187,7 +187,7 @@ struct Service: Identifiable, Equatable {
         let text = try await transcribe(sound)
         // Counted in groups of three letters, which works in languages without spaces too.
         func variety(_ text: String) -> Int { let c = Array(text.lowercased()); return c.count < 3 ? 0 : Set((0...c.count - 3).map { String(c[$0..<$0 + 3]) }).count }
-        if text.isEmpty || (heard.count > 100 && (text.count * 3 < heard.count || variety(text) * 2 < variety(heard))) {
+        if text.isEmpty || (heard.count > 100 && (text.count * 3 < heard.count * 2 || variety(text) * 2 < variety(heard))) {
             throw Failure(errorDescription: (self == Service.mac ? "Whisper" : called) + " missed some of that.")
         }
         return text
