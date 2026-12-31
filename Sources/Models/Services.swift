@@ -201,7 +201,10 @@ struct Service: Identifiable, Equatable {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else { throw failure(status, data) }
             guard let text = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["text"] as? String else { throw Failure(errorDescription: "\(called) sent something unexpected.") }
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Service.oneLine(text)
         }
     }
+
+    /// Whisper breaks lines in the middle of sentences. Typed into a chat, that could send half a message.
+    static func oneLine(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 }
