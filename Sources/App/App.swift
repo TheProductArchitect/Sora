@@ -684,9 +684,11 @@ final class Panel: NSPanel {
         window.contentView = box; NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(box)
         box.string = "Earlier note. Send it to Kamil today."
         try? await Task.sleep(for: .seconds(1))
-        var here = Target.current()
-        print("text box found:", here.element != nil, here.role)
-        here = Target(pid: here.pid, app: "test", element: here.element, title: "")
+        // Asked of this app directly, as you may be busy in another one.
+        var found: CFTypeRef?
+        let me = AXUIElementCreateApplication(getpid())
+        _ = await Task.detached { AXUIElementCopyAttributeValue(me, kAXFocusedUIElementAttribute as CFString, &found) }.value
+        let here = Target(pid: getpid(), app: "test", element: found.map { $0 as! AXUIElement }, title: "")
         learn.watch("Send it to Kamil today.", in: here)
         try? await Task.sleep(for: .seconds(1.5)); box.string = "Earlier note. Send it to Cam today."
         try? await Task.sleep(for: .seconds(0.4)); box.string = "Earlier note. Send it to Camille today."

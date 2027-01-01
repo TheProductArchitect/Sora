@@ -68,11 +68,13 @@ struct Correction: Codable, Identifiable, Equatable {
         let before = watching
         watching = Task {
             await before?.value
-            var edit: Edit?, last = "", final = typed
+            var edit: Edit?, last = "", final = typed, misses = 0
             for _ in 0..<240 {
                 try? await Task.sleep(for: .milliseconds(500))
                 if Task.isCancelled || Keys.inPasswordField { break }
-                guard let now = await Self.read(box) else { if edit == nil { continue } else { break } }
+                // A busy app sometimes doesn't answer. Gone for good, or not showing its text at all, is different.
+                guard let now = await Self.read(box) else { misses += 1; if misses > 6 { break } else { continue } }
+                misses = 0
                 guard let found = edit else { edit = Edit(typed, in: now); continue }
                 guard let words = found.middle(of: now) else { break }      // sent, cleared, or changed elsewhere
                 // Half-typed words don't count: it has to stay the same for a moment.

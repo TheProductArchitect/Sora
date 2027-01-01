@@ -65,7 +65,7 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
     private let keeps: Bool
     /// Keeps the recording even if Apple is transcribing, to compare others with it.
     init(keeps: Bool = false) { self.keeps = keeps }
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine(), microphone = Voice.microphone()
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var results: Task<String, Error>?
@@ -73,6 +73,17 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
     /// The last recording, if a service is going to transcribe it.
     var recording: Data? { tape?.wav }
 
+    /// Which microphone macOS is using, and its sample rate. Asked of macOS each time, as an engine can be out of date.
+    private nonisolated static func microphone() -> [Double] {
+        func ask<T>(_ object: AudioObjectID, _ what: AudioObjectPropertySelector, _ value: T) -> T {
+            var address = AudioObjectPropertyAddress(mSelector: what, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var value = value, size = UInt32(MemoryLayout<T>.size)
+            _ = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
+            return value
+        }
+        let device = ask(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
+        return [Double(device), ask(device, kAudioDevicePropertyNominalSampleRate, 0.0)]
+    }
     /// The language you speak, such as "en".
     nonisolated static var spoken: String? {
         let chosen = Pref.text("language")
@@ -164,7 +175,12 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure(errorDescription: "Allow Microphone for Wilma in System Settings") }
         let format = try await begin(onText)
         try Task.checkCancellation()
+        // An engine remembers the microphone it first saw. If you have since connected headphones, using it again would quit Wilma, so make a new one.
+        let now = Voice.microphone()
+        if now != microphone { engine.stop(); engine = AVAudioEngine(); microphone = now }
+        engine.inputNode.removeTap(onBus: 0)         // one may be left if the last recording never got going
         let node = engine.inputNode, source = node.outputFormat(forBus: 0)
+        guard source.sampleRate == node.inputFormat(forBus: 0).sampleRate else { throw Failure(errorDescription: "The microphone just changed. Please try again") }
         guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: format), let input
         else { throw Failure(errorDescription: "No microphone found") }
         Voice.tap(node, source, converter, format, input, heard, tape, onLevel)
