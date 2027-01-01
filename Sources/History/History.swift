@@ -45,6 +45,9 @@ enum History {
         #endif
     }
 
+    static func seal(_ data: Data) -> Data? { key().flatMap { try? AES.GCM.seal(data, using: $0).combined } }
+    static func open(_ data: Data) -> Data? { key().flatMap { key in (try? AES.GCM.SealedBox(combined: data)).flatMap { try? AES.GCM.open($0, using: key) } } }
+
     /// Secrets are removed first, then the record is sealed. Without a key, nothing is written.
     static func add(_ record: Record) {
         guard Pref.flag("keepHistory"), let key = key() else { return }

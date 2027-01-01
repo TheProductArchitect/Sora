@@ -73,6 +73,12 @@ final class Panel: NSPanel {
         hud.isOpaque = false; hud.backgroundColor = .clear; hud.level = .statusBar; hud.ignoresMouseEvents = true
         hud.hidesOnDeactivate = false; hud.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hud.contentView = NSHostingView(rootView: HUDView(model: hudModel))
+        Learn.shared.learned = { [weak self] one in
+            guard let self, !self.isListening, !self.hud.isVisible else { return }
+            let text = "I'll remember \u{201C}\(one.meant)\u{201D}"
+            self.showHUD(.idle, text)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.hudModel.text == text { self.hideHUD() } }
+        }
         keys.onStart = { [weak self] in if self?.enabled == true { self?.startListening($0) } }
         keys.onStop = { [weak self] in if self?.enabled == true { self?.stopListening($0) } }
         keys.onCancel = { [weak self] in self?.cancelListening() }
@@ -446,7 +452,7 @@ final class Panel: NSPanel {
                     do { words = try await asking.value } catch { problem = error.localizedDescription + " Used Apple's transcription." }
                     if number != generation { return }
                 }
-                let spoken = Speech_.clean(words)
+                let spoken = Learn.shared.fix(Speech_.clean(words))
                 if spoken.isEmpty { hideHUD() }
                 else if mode == .dictate { hideHUD(); dictate(spoken); if !problem.isEmpty { flash(problem) } }
                 else { await handle(spoken, watching) }
@@ -473,7 +479,7 @@ final class Panel: NSPanel {
         let now = Target.current()
         let safe = now.runsCommands ? text.replacingOccurrences(of: "\n", with: " ") : text
         if !Keys.inPasswordField { lastDictation = safe; History.add(Record(kind: "dictation", request: safe, result: safe, app: now.app)) }
-        if let reason = holdReason(now, ownWords: true) { hold(Turn(question: "your dictation", answer: safe, note: reason)) } else { paste(safe) }
+        if let reason = holdReason(now, ownWords: true) { hold(Turn(question: "your dictation", answer: safe, note: reason)) } else { paste(safe); Learn.shared.watch(safe, in: now) }
     }
 
     /// Text written by a model is never pasted into a terminal, or anywhere you have since left.
@@ -580,6 +586,7 @@ final class Panel: NSPanel {
     func runTest() async {
         let env = ProcessInfo.processInfo.environment
         if let folder = env["TEST_PICKER"] { return await testPicker(folder) }
+        if env["TEST_LEARN"] != nil { return await testLearn() }
         if let folder = env["TEST_SETTINGS"] { return await testSettings(folder) }
         if let picture = env["TEST_COMPARE_PICTURE"] {
             let host = NSHostingView(rootView: VoiceSettings(getLanguage: { nil }).frame(width: 560, height: 900))
@@ -638,6 +645,50 @@ final class Panel: NSPanel {
         menuChoice = "auto"
         fflush(stdout)
         try? await Task.sleep(for: .seconds(1)); NSApp.terminate(nil)
+    }
+
+    /// Corrects words in a real text box, as you would, and checks what was learned.
+    func testLearn() async {
+        func check(_ name: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", name) }
+        func pairs(_ a: String, _ b: String) -> String { Learn.changes(from: a, to: b).map { $0.heard + ">" + $0.meant }.joined(separator: ",") }
+        let learn = Learn.shared
+        learn.forgetAll(); Pref.store.set(true, forKey: "learn")
+        check("one word", pairs("Send it to Kamil today.", "Send it to Camille today.") == "Kamil>Camille")
+        check("two words into one", pairs("run cube control now", "run kubectl now") == "cube control>kubectl")
+        check("reworded", pairs("That was good.", "That was excellent.") == "")
+        check("typed more", pairs("Hello there.", "Hello there. See you soon, thanks") == "")
+        check("deleted", pairs("Hello there my friend", "Hello my friend") == "")
+        check("sentence capital", pairs("so hello there", "Hello there") == "")
+        check("no spaces", pairs("\u{4ECA}\u{65E5}\u{306F}\u{96E8}\u{3067}\u{3059}", "\u{4ECA}\u{65E5}\u{306F}\u{96EA}\u{3067}\u{3059}") == "")
+        check("capitals inside", pairs("push it to github", "push it to GitHub") == "github>GitHub")
+        check("numbers", pairs("call 5551234 now", "call 5551235 now") == "")
+        check("long text", pairs(String(repeating: "word ", count: 590) + "Kamil", String(repeating: "word ", count: 590) + "Camille") == "Kamil>Camille")
+        learn.note("ask Kamil", "ask Camille")
+        check("name fixed at once", learn.fix("Is Kamil here? Kamilla is.") == "Is Camille here? Kamilla is.")
+        learn.note("ask Cloud", "ask Claude"); check("everyday word waits", learn.fix("ask Cloud") == "ask Cloud")
+        learn.note("ask Cloud", "ask Claude"); check("then fixed", learn.fix("ask cloud, now") == "ask Claude, now")
+        learn.note("a Claude in the sky", "a cloud in the sky"); check("changing it back stops it", learn.fix("ask cloud") == "ask cloud")
+        for _ in 1...4 { learn.note("over there", "over their") }; check("everyday pair never by itself", learn.fix("over there") == "over there")
+        check("words to listen for", Set(learn.words) == ["Camille", "Claude"])
+        Pref.store.set(false, forKey: "learn"); check("off means off", learn.fix("Kamil") == "Kamil"); Pref.store.set(true, forKey: "learn")
+        learn.forgetAll()
+        print("allowed to read text boxes:", AXIsProcessTrusted())
+        // A real text box, read the way other apps' are.
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        let box = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        window.contentView = box; NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(box)
+        box.string = "Earlier note. Send it to Kamil today."
+        try? await Task.sleep(for: .seconds(1))
+        var here = Target.current()
+        print("text box found:", here.element != nil, here.role)
+        here = Target(pid: here.pid, app: "test", element: here.element, title: "")
+        learn.watch("Send it to Kamil today.", in: here)
+        try? await Task.sleep(for: .seconds(1.5)); box.string = "Earlier note. Send it to Cam today."
+        try? await Task.sleep(for: .seconds(0.4)); box.string = "Earlier note. Send it to Camille today."
+        try? await Task.sleep(for: .seconds(2)); box.string = ""
+        try? await Task.sleep(for: .seconds(1))
+        check("learned from a real text box", learn.all.map(\.id) == ["kamil\u{2192}Camille"])
+        fflush(stdout); NSApp.terminate(nil)
     }
 
     /// Saves a picture of the Models and Voice settings for each service.

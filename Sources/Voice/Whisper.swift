@@ -46,12 +46,13 @@ enum Whisper {
 
     static func transcribe(_ sound: Data, with model: Model = Whisper.model) async throws -> String {
         guard let program = model.program, model.problem == nil else { throw Failure(errorDescription: model.problem) }
-        let names = Voice.hints.joined(separator: ", ")
+        let learned = await MainActor.run { Pref.flag("learn") ? Learn.shared.words.suffix(50) : [] }
+        let names = (Voice.hints + learned).joined(separator: ", ")
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: program)
         process.arguments = ["-m", model.file.path, "-f", "-", "-np"]
         // Parakeet works out the language itself and takes no spelling hints.
-        if !model.isParakeet { process.arguments! += ["-otxt", "-nt", "-l", Voice.spoken ?? "auto"] + (names.isEmpty ? [] : ["--prompt", names]) }
+        if !model.isParakeet { process.arguments! += ["-otxt", "-l", Voice.spoken ?? "auto"] + (names.isEmpty ? [] : ["--prompt", names]) }
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         // If it stops early, writing to it should fail, not take Wilma down.
@@ -69,7 +70,9 @@ enum Whisper {
             }.value
         } onCancel: { process.terminate() }
         try Task.checkCancellation()
-        let text = Service.oneLine(String(decoding: said, as: UTF8.self))
+        // Whisper's times are taken off here: told to leave them out (-nt), it skips parts of anything longer than 30 seconds.
+        let plain = String(decoding: said, as: UTF8.self).replacingOccurrences(of: #"(?m)^\[[\d:.]+ --> [\d:.]+\]"#, with: "", options: .regularExpression)
+        let text = Service.oneLine(plain)
         // Parakeet says all went well even when it didn't, but then it prints nothing.
         guard process.terminationStatus == 0, !text.isEmpty else { throw Failure(errorDescription: "\(model.title) could not transcribe that.") }
         return text

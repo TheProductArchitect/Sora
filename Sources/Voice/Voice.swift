@@ -120,8 +120,9 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
         else { throw Failure(errorDescription: "No usable audio format") }
         let analyzer = SpeechAnalyzer(modules: [module])
-        if !Pref.names.isEmpty {
-            let context = AnalysisContext(); context.contextualStrings[.general] = Pref.names
+        let words = Voice.hints + (Pref.flag("learn") ? Learn.shared.words.suffix(50) : [])
+        if !words.isEmpty {
+            let context = AnalysisContext(); context.contextualStrings[.general] = words
             try await analyzer.setContext(context)
         }
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()

@@ -42,6 +42,13 @@ If one of these fails, you get Apple's transcription instead.
 Not sure which to use? Under "Which one hears you best?" in Settings > Voice, say a few sentences and see what Apple and each model you have downloaded
 wrote, side by side. The recording stays on your Mac and isn't saved.
 
+## Learning from your corrections
+Turn on "Learn from my corrections" in Settings > You. After typing what you dictated, Wilma looks at that text box for up to two minutes. If you change a word to one
+like it, Wilma remembers the pair, encrypted on your Mac, and gets it right next time.
+- A word that isn't in the dictionary is fixed after one correction. An everyday word that should be a name, such as "cloud" for "Claude", takes two.
+- One everyday word for another, such as "there" and "their", is listed but only fixed if you tick it. Changing a fixed word back stops the fix.
+- Password fields and the apps you keep private are skipped. It can't learn in apps that don't show macOS their text, or in languages written without spaces.
+
 ## Security alerts
 If netwatch, a separate local security monitor, is installed in `~/netwatch`, its alerts are under Netwatch in the menu, with a count of new ones beside the icon.
 Wilma reads `~/netwatch/data/alerts.json` and never runs netwatch.
