@@ -11,7 +11,7 @@ enum Pref {
     static let defaults: [String: Any] = [
         "corner": "topRight", "windowSize": "regular", "textSize": 15.0, "appearance": "system", "accent": "mono",
         "glass": true, "pillPosition": "bottom", "showWords": true, "clearOnClose": false,
-        "localOnly": true, "otherCloud": false, "language": "", "speech": "apple", "microphone": "", "microphoneName": "", "whisperModel": "", "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "", "learn": false,
+        "localOnly": true, "otherCloud": false, "language": "", "speech": "apple", "microphone": "", "microphoneName": "", "whisperModel": "", "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "", "learn": false, "assistantName": "",
         "excluded": ["com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop"],
     ]
     static func register() { store.register(defaults: defaults) }
@@ -22,6 +22,12 @@ enum Pref {
     static var localOnly: Bool { flag("localOnly") }
     static var excluded: [String] { store.stringArray(forKey: "excluded") ?? [] }
     static var names: [String] { text("myNames").split(whereSeparator: { $0 == "," || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    /// What you call your assistant. Wilma, unless you named it something else.
+    static var called: String { called(text("assistantName")) }
+    static func called(_ typed: String) -> String {
+        let name = Plain.text(typed).filter { !$0.isNewline && !"<>\"".contains($0) }.trimmingCharacters(in: .whitespaces).prefix(30).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "Wilma" : name
+    }
     static var size: NSSize {
         switch text("windowSize") { case "compact": NSSize(width: 360, height: 440); case "large": NSSize(width: 520, height: 700); default: NSSize(width: 420, height: 560) }
     }
@@ -98,7 +104,7 @@ private struct YouSettings: View {
     var body: some View {
         Form {
             Section { TextField("Names", text: $names, prompt: Text("Ada Lovelace, Kubernetes, Xcode"), axis: .vertical).lineLimit(2...4) }
-                header: { Text("Words Wilma should recognise") } footer: { Text("Separate with commas.") }
+                header: { Text("Words \(Pref.called) should recognise") } footer: { Text("Separate with commas.") }
             Section {
                 Toggle("Learn from my corrections", isOn: $learn)
                 ForEach(learned.all.reversed()) { one in
@@ -111,10 +117,10 @@ private struct YouSettings: View {
                 }
                 if learned.all.count > 1 { Button("Forget All") { learned.forgetAll() } }
             } footer: {
-                Text("After typing what you dictated, Wilma looks at that text box for up to two minutes. If you change a word to one like it, Wilma remembers both words, encrypted on this Mac, and gets it right next time. It skips password fields and the apps you keep private.")
+                Text("After typing what you dictated, \(Pref.called) looks at that text box for up to two minutes. If you change a word to one like it, \(Pref.called) remembers both words, encrypted on this Mac, and gets it right next time. It skips password fields and the apps you keep private.")
             }
             Section { TextField("Style", text: $style, prompt: Text("Keep it short and friendly. Sign off with my first name."), axis: .vertical).lineLimit(3...6) }
-                header: { Text("How you write") } footer: { Text("Used when Wilma writes for you.") }
+                header: { Text("How you write") } footer: { Text("Used when \(Pref.called) writes for you.") }
         }
         .formStyle(.grouped)
     }
@@ -190,7 +196,7 @@ private struct PrivacySettings: View {
                     }
                 }
                 Button("Add App…", action: add)
-            } header: { Text("Never look at these apps") } footer: { Text("Wilma also stays out of password fields.") }
+            } header: { Text("Never look at these apps") } footer: { Text("\(Pref.called) also stays out of password fields.") }
         }
         .formStyle(.grouped)
         .onChange(of: localOnly) { changed() }

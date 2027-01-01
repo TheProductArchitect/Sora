@@ -82,8 +82,8 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
         let chosen = Pref.text("language")
         return (chosen.isEmpty ? Locale.current : Locale(identifier: chosen)).language.languageCode?.identifier
     }
-    /// Your names and words, as spelling hints.
-    nonisolated static var hints: [String] { Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } } }
+    /// Your assistant's name, and your names and words, as spelling hints.
+    nonisolated static var hints: [String] { ([Pref.called] + Pref.names).prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } } }
 
     private func transcriber() async throws -> Ear {
         guard let ear = await Ear.find() else { throw Failure(errorDescription: "Apple speech recognition is not available") }
