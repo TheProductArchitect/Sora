@@ -148,9 +148,10 @@ final class Panel: NSPanel {
         }
         menu.addItem(SwitchRow.item("Web search", "Only when you ask", Pref.flag("web")) { Pref.store.set($0, forKey: "web") })
         menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: "Model"))
+        menu.addItem(.sectionHeader(title: "Assistant \u{00B7} answers from"))
         for name in choices {
-            let entry = NSMenuItem(title: name, action: #selector(pick), keyEquivalent: "")
+            let entry = NSMenuItem(title: Assistant.title(name), action: #selector(pick), keyEquivalent: "")
+            entry.representedObject = name
             entry.target = self; entry.state = name == menuChoice ? .on : .off; menu.addItem(entry)
         }
         for service in Service.answers where service.problem() == nil {
@@ -159,7 +160,10 @@ final class Panel: NSPanel {
             entry.target = self; entry.state = "service:" + service.id == menuChoice ? .on : .off; menu.addItem(entry)
         }
         let choose = NSMenuItem(title: "Choose Local Model\u{2026}", action: #selector(chooseModel), keyEquivalent: ""); choose.target = self; menu.addItem(choose)
-        let more = NSMenuItem(title: "Other Services\u{2026}", action: #selector(openServices), keyEquivalent: ""); more.target = self; menu.addItem(more)
+        let more = NSMenuItem(title: "Assistant Settings\u{2026}", action: #selector(openServices), keyEquivalent: ""); more.target = self; menu.addItem(more)
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Transcription"))
+        let hears = NSMenuItem(title: Service.nowTranscribing.who + "\u{2026}", action: #selector(openVoice), keyEquivalent: ""); hears.target = self; hears.state = .on; menu.addItem(hears)
         menu.addItem(.separator())
         netwatchItem = nil; showNetwatch(in: menu)
         if Doctor.ready != nil {
@@ -251,7 +255,7 @@ final class Panel: NSPanel {
     @objc func openVoice() { Pref.store.set("voice", forKey: "settingsTab"); openSettings() }
     @objc func openSettings() {
         if settings == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() })))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() }, chooseLocal: { [weak self] in self?.chooseModel() })))
             window.title = "Wilma Settings"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
             window.center(); settings = window
         }
@@ -589,7 +593,7 @@ final class Panel: NSPanel {
         if env["TEST_LEARN"] != nil { return await testLearn() }
         if let folder = env["TEST_SETTINGS"] { return await testSettings(folder) }
         if let picture = env["TEST_COMPARE_PICTURE"] {
-            let host = NSHostingView(rootView: VoiceSettings(getLanguage: { nil }).frame(width: 560, height: 900))
+            let host = NSHostingView(rootView: TranscriptionSettings(getLanguage: { nil }).frame(width: 560, height: 900))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
             window.contentView = host; window.orderFrontRegardless()
             try? await Task.sleep(for: .seconds(Double(env["TEST_WAIT"] ?? "") ?? 8))
@@ -609,6 +613,7 @@ final class Panel: NSPanel {
             for service in Service.answers + [Service.whisper] {
                 print("\(service.id): \(service.problem() ?? "ready") | sees pictures: \(service.seesPictures)")
             }
+            if let menu = item.menu { menuNeedsUpdate(menu); print("menu:", menu.items.map { ($0.state == .on ? "[x] " : "") + $0.title }.filter { !$0.isEmpty }.joined(separator: " | ")) }
             do { print("models:", try await Service.answers.last!.models()) } catch { print("models:", error.localizedDescription) }
             print("ollama:", await Ollama.installed()?.map { "\($0.name) \($0.vision)" } ?? [], "languages:", await Voice.languages().count)
             fflush(stdout); return NSApp.terminate(nil)
@@ -691,16 +696,16 @@ final class Panel: NSPanel {
         fflush(stdout); NSApp.terminate(nil)
     }
 
-    /// Saves a picture of the Models and Voice settings for each service.
+    /// Saves a picture of the Assistant and Transcription settings for each choice.
     func testSettings(_ folder: String) async {
-        for (tab, key, ids) in [("models", "serviceShown", Service.answers.map(\.id)), ("voice", "speech", ["apple", "whisper-mac", "openai", "groq", "whisper"])] {
+        for (tab, key, ids) in [("models", "model", ["auto", "claude-opus", "service:openai", "gone:1b"]), ("models", "openSetup", ["openai", "custom"]), ("voice", "speech", ["apple", "whisper-mac", "openai", "groq", "whisper"])] {
             for id in ids {
                 Pref.store.set(tab, forKey: "settingsTab"); Pref.store.set(id, forKey: key)
                 openSettings()
                 try? await Task.sleep(for: .milliseconds(700))
                 if let view = settings?.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                     view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(tab)-\(id).png"))
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(tab)-\(id.replacingOccurrences(of: ":", with: "-")).png"))
                 }
                 settings?.close(); settings = nil
             }

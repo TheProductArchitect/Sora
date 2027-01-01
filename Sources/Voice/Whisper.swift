@@ -25,9 +25,9 @@ enum Whisper {
         func knows(_ language: String?) -> Bool { !isParakeet || language.map(Whisper.european.contains) ?? true }
         /// Why it can't be used yet, or nil if it can.
         var problem: String? {
-            if program == nil { return "Install whisper.cpp first. See Settings > Voice." }
-            if !here { return "Download \(title) in Settings > Voice." }
-            if !knows(Voice.spoken) { return "\(title) doesn't know the language you chose. Pick a Whisper model in Settings > Voice." }
+            if program == nil { return "Install whisper.cpp first. See Settings > Transcription." }
+            if !here { return "Download \(title) in Settings > Transcription." }
+            if !knows(Voice.spoken) { return "\(title) doesn't know the language you chose. Pick a Whisper model in Settings > Transcription." }
             return nil
         }
     }

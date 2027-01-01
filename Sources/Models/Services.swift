@@ -49,13 +49,22 @@ struct Service: Identifiable, Equatable {
     /// Why this can't be used yet, or nil if it can.
     func problem(speaking: Bool = false) -> String? {
         if self == Service.mac { return Whisper.model.problem }
+        let page = speaking ? "Transcription" : "Assistant"
         if url == nil { return "\(called) needs an address that starts with https." }
-        if !isLocal && !Pref.flag("otherCloud") { return "Other cloud services are off. Turn them on in Settings > Models." }
-        if !isLocal && key.isEmpty { return "Add your \(called) key in Settings > Models." }
-        if !speaking && model.isEmpty { return "Choose a \(called) model in Settings > Models." }
+        if !isLocal && !Pref.flag("otherCloud") { return "Other cloud services are off. Turn them on in Settings > \(page)." }
+        if !isLocal && key.isEmpty { return "Add your \(called) key in Settings > \(page)." }
+        if !speaking && model.isEmpty { return "Choose a \(called) model in Settings > Assistant." }
         return nil
     }
     static func picked(_ choice: String) -> Service? { answers.first { "service:" + $0.id == choice } }
+    /// Who transcribes right now, and why.
+    static var nowTranscribing: (who: String, why: String) {
+        let here = "Your voice never leaves this Mac."
+        guard let picked = transcribers.first(where: { $0.id == Pref.text("speech") }) else { return ("Apple, on this Mac", here) }
+        if let problem = picked.problem(speaking: true) { return ("Apple, on this Mac", problem + " Until then, Apple transcribes.") }
+        if picked == mac { return (Whisper.model.title + ", on this Mac", here + " You see Apple's words while you speak, then \(Whisper.model.title)'s take their place.") }
+        return (picked.called, picked.isLocal ? here : "Each recording is sent to \(picked.called) when you finish speaking.")
+    }
     /// The service that transcribes, or nil for Apple's transcriber.
     static var transcriber: Service? { transcribers.first { $0.id == Pref.text("speech") && $0.problem(speaking: true) == nil } }
 
@@ -121,13 +130,13 @@ struct Service: Identifiable, Equatable {
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let said = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["error"] as? String ?? json?["message"] as? String ?? ""
         let why = switch status {
-            case 401, 403: "\(called) didn't accept the key. Check it in Settings > Models."
+            case 401, 403: "\(called) didn't accept the key. Check it in Settings > Assistant."
             case 402: "Your \(called) account has no credit left."
             case 429: "\(called) says you have reached a limit. Try again later, or check your account."
             case 300..<400: "\(called) tried to send Wilma to another address, so nothing more was sent."
             default: "\(called) could not answer (error \(status))."
         }
-        let hint = picture && (status == 400 || status == 404 || status == 422) ? " If this model can't see pictures, turn that off in Settings > Models." : ""
+        let hint = picture && (status == 400 || status == 404 || status == 422) ? " If this model can't see pictures, turn that off in Settings > Assistant." : ""
         // Some services repeat part of the key in their message.
         return Failure(errorDescription: why + hint + (said.isEmpty || status == 401 || status == 403 ? "" : "\n" + Secrets.redact(String(said.prefix(300))).text))
     }

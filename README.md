@@ -20,17 +20,17 @@ Dictation works straight away. For answers about your screen, Wilma helps you pi
 - "fact check this" or "search the web for..." searches, after showing you the terms.
 
 ## Models
-Pick who answers under Model in the menu.
+Pick who answers in Settings > Assistant, or under Assistant in the menu. Both show what is in use. Who transcribes your voice is a separate choice, below.
 - **On this Mac:** any open model in [Ollama](https://ollama.com), such as Qwen, Llama, Gemma or DeepSeek R1. Choose Local Model finds the ones you
   have or downloads one by name. LM Studio works too.
 - **Claude**, through Claude Code.
-- **With your own API key:** OpenAI, DeepSeek, Gemini, Groq, OpenRouter, or any service that works like OpenAI's. Set them up in Settings > Models. Keys are kept in
+- **With your own API key:** OpenAI, DeepSeek, Gemini, Groq, OpenRouter, or any service that works like OpenAI's. Set them up in Settings > Assistant. Keys are kept in
   your Keychain, and the company charges you for what you use. ChatGPT and Gemini subscriptions don't include API use.
 
 Models that can't see pictures get the words on your screen, read by your Mac.
 
 ## Transcription
-Apple's transcribers are used unless you change it, and nothing you say leaves your Mac. In Settings > Voice you can pick from over 60 languages and regions, or have
+Apple's transcribers are used unless you change it, and nothing you say leaves your Mac. In Settings > Transcription you can pick from over 60 languages and regions, or have
 recordings transcribed by something else:
 - **Parakeet or Whisper, on this Mac.** Run `brew install whisper-cpp`, then download a model in Settings (148 to 669 MB). Nothing leaves your Mac.
   Try [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (by NVIDIA, CC BY 4.0) first for English and 24 other European languages, and Whisper Large for the rest.
@@ -39,7 +39,7 @@ recordings transcribed by something else:
 
 If one of these fails, you get Apple's transcription instead.
 
-Not sure which to use? Under "Which one hears you best?" in Settings > Voice, say a few sentences and see what Apple and each model you have downloaded
+Not sure which to use? Under "Which one hears you best?" in Settings > Transcription, say a few sentences and see what Apple and each model you have downloaded
 wrote, side by side. The recording stays on your Mac and isn't saved.
 
 ## Learning from your corrections

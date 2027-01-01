@@ -36,13 +36,14 @@ enum Pref {
 struct SettingsView: View {
     var changed: () -> Void
     var getLanguage: () async -> String?
+    var chooseLocal: () -> Void
     @AppStorage("settingsTab", store: Pref.store) private var tab = "look"
     var body: some View {
         TabView(selection: $tab) {
             LookSettings(changed: changed).tabItem { Label("Appearance", systemImage: "paintbrush") }.tag("look")
             YouSettings().tabItem { Label("You", systemImage: "person") }.tag("you")
-            ModelSettings().tabItem { Label("Models", systemImage: "cpu") }.tag("models")
-            VoiceSettings(getLanguage: getLanguage).tabItem { Label("Voice", systemImage: "waveform") }.tag("voice")
+            AssistantSettings(changed: changed, chooseLocal: chooseLocal).tabItem { Label("Assistant", systemImage: "sparkles") }.tag("models")
+            TranscriptionSettings(getLanguage: getLanguage).tabItem { Label("Transcription", systemImage: "waveform") }.tag("voice")
             PrivacySettings(changed: changed).tabItem { Label("Privacy", systemImage: "lock") }.tag("privacy")
             HistorySettings().tabItem { Label("History", systemImage: "clock") }.tag("history")
         }
@@ -161,8 +162,8 @@ private struct PrivacySettings: View {
             Section {
                 Toggle("Keep Claude off", isOn: $localOnly)
             } footer: {
-                Text(localOnly ? "Nothing goes to Claude. Other cloud services have their own switch, in Models."
-                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Settings > Voice decides who transcribes.")
+                Text(localOnly ? "Nothing goes to Claude. Other cloud services have their own switch, in Assistant."
+                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Settings > Transcription decides who transcribes.")
             }
             Section {
                 Toggle("Let Claude prepare fixes", isOn: $selfRepair).disabled(localOnly)
