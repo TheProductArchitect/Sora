@@ -25,6 +25,7 @@ final class Panel: NSPanel {
     var locals: [String] { localModels.map(\.name) }
     let picker = PickerModel()
     var isListening = false            // from the moment the pill appears until you finish or cancel
+    var welcome: NSWindow?
     var transcribing: Task<String, Error>?   // a service turning your recording into text
     var generation = 0                 // goes up on cancel, so late results are thrown away
     var approval: CheckedContinuation<Bool, Never>?
@@ -97,9 +98,10 @@ final class Panel: NSPanel {
         alerts.tolerance = 2; RunLoop.main.add(alerts, forMode: .common)
         Task { localModels = await Ollama.installed() ?? [] }
         if !testing {
-            Doctor.changed = { [weak self] in if Doctor.ready != nil { self?.flash("a fix is ready. see Wilma's menu") } }
+            Doctor.changed = { [weak self] in if Doctor.ready != nil { self?.flash("a fix is ready. see \(Pref.called)'s menu") } }
             Doctor.start()
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            // New users are asked for each permission in the welcome window, with the reason next to it.
+            if welcomed { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
             keys.install()
             // Key monitoring only starts working once Accessibility is allowed, so reinstall when that happens.
             if !AXIsProcessTrusted() {
@@ -107,14 +109,14 @@ final class Panel: NSPanel {
                     MainActor.assumeIsolated { if AXIsProcessTrusted() { self?.keys.install(); timer.invalidate() } }
                 }
             }
-            Task { _ = await AVCaptureDevice.requestAccess(for: .audio); await voice.prepare() }
+            Task { if welcomed { _ = await AVCaptureDevice.requestAccess(for: .audio) }; await voice.prepare() }
             // The first text reading is slow while macOS loads it, so do that now.
             Task.detached {
                 let blank = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
                 if let image = blank?.makeImage() { _ = try? Secrets.lines(image) }
             }
-            if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
-            if !UserDefaults.standard.bool(forKey: "registered") {
+            if welcomed && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+            if welcomed && !UserDefaults.standard.bool(forKey: "registered") {
                 do { try SMAppService.mainApp.register(); UserDefaults.standard.set(true, forKey: "registered") } catch { print("login item:", error) }
             }
         }
@@ -122,8 +124,7 @@ final class Panel: NSPanel {
         Task { await runTest() }
         #else
         DispatchQueue.main.async {
-            if !Pref.flag("askedAboutClaude") { self.askAboutClaude() }
-            if !Pref.flag("askedAboutModel") { self.chooseModel() }
+            if self.welcomed { self.askTheRest() } else { self.openWelcome() }
         }
         #endif
         if enabled { prepare() }
@@ -138,7 +139,11 @@ final class Panel: NSPanel {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === item.menu else { return }   // Netwatch's submenu is already filled in
         menu.removeAllItems()
-        menu.addItem(SwitchRow.item("Wilma", "Right Command, and Left Option when Handy is off", enabled) { [weak self] on in self?.setEnabled(on) })
+        if Permission.missing {
+            let fix = NSMenuItem(title: "Finish Setting Up\u{2026}", action: #selector(openWelcome), keyEquivalent: ""); fix.target = self
+            fix.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Needs attention"); menu.addItem(fix); menu.addItem(.separator())
+        }
+        menu.addItem(SwitchRow.item("\(Pref.called)", "Right Command, and Left Option when Handy is off", enabled) { [weak self] on in self?.setEnabled(on) })
         menu.addItem(SwitchRow.item("Handy", "Takes over Left Option dictation", Handy.isRunning) { Handy.set($0) })
         menu.addItem(SwitchRow.item("Claude", "Sends your request and window to Anthropic", !Pref.localOnly) { [weak self] on in
             Pref.store.set(!on, forKey: "localOnly"); self?.apply() })
@@ -173,6 +178,7 @@ final class Panel: NSPanel {
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self; login.state = SMAppService.mainApp.status == .enabled ? .on : .off; menu.addItem(login)
         let past = NSMenuItem(title: "History…", action: #selector(openHistory), keyEquivalent: "y"); past.target = self; menu.addItem(past)
+        let help = NSMenuItem(title: "How to Use \(Pref.called)\u{2026}", action: #selector(openWelcome), keyEquivalent: ""); help.target = self; menu.addItem(help)
         let prefs = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","); prefs.target = self; menu.addItem(prefs)
         // The last thing you dictated sits at the end of the menu: one click copies it.
         if !lastDictation.isEmpty {
@@ -184,7 +190,7 @@ final class Panel: NSPanel {
             let wrong = NSMenuItem(title: "Got It Wrong? Compare Transcribers\u{2026}", action: #selector(openVoice), keyEquivalent: ""); wrong.target = self; menu.addItem(wrong)
             menu.addItem(.separator())
         }
-        menu.addItem(withTitle: "Quit Wilma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit \(Pref.called)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         Task { localModels = await Ollama.installed() ?? [] }
     }
     /// Adds netwatch's line to the end of the menu, or swaps it for a fresh one if it is already there.
@@ -221,7 +227,7 @@ final class Panel: NSPanel {
         item.length = count > 0 ? NSStatusItem.variableLength : NSStatusItem.squareLength
         item.button?.imagePosition = count > 0 ? .imageLeading : .imageOnly
         item.button?.title = count > 0 ? "\(count)" : ""
-        item.button?.setAccessibilityLabel(count > 0 ? "Wilma, \(count) new security alert\(count == 1 ? "" : "s")" : "Wilma")
+        item.button?.setAccessibilityLabel(count > 0 ? "\(Pref.called), \(count) new security alert\(count == 1 ? "" : "s")" : Pref.called)
     }
     @objc func copyCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
@@ -254,7 +260,7 @@ final class Panel: NSPanel {
         // Rebuilt each time so it shows the latest entries.
         historyWindow?.close()
         let window = NSWindow(contentViewController: NSHostingController(rootView: HistoryView()))
-        window.title = "Wilma History"; window.styleMask = [.titled, .closable, .resizable]; window.isReleasedWhenClosed = false
+        window.title = "\(Pref.called) History"; window.styleMask = [.titled, .closable, .resizable]; window.isReleasedWhenClosed = false
         window.center(); historyWindow = window
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
     }
@@ -275,9 +281,10 @@ final class Panel: NSPanel {
     @objc func openSettings() {
         if settings == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() }, chooseLocal: { [weak self] in self?.chooseModel() })))
-            window.title = "Wilma Settings"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
+            window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
             window.center(); settings = window
         }
+        settings?.title = "\(Pref.called) Settings"
         NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil)
     }
 
@@ -321,7 +328,7 @@ final class Panel: NSPanel {
         guard let repair = Doctor.ready else { return }
         let alert = NSAlert()
         alert.messageText = "Install this fix?"
-        alert.informativeText = String(repair.summary.prefix(1500)) + "\n\nWilma will rebuild and reopen."
+        alert.informativeText = String(repair.summary.prefix(1500)) + "\n\n\(Pref.called) will rebuild and reopen."
         for title in ["Not Now", "Install Fix", "Show Files", "Discard"] { alert.addButton(withTitle: title) }
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
@@ -374,7 +381,7 @@ final class Panel: NSPanel {
 
     func startListening(_ mode: Mode) {
         // A recording that would be sent away never starts in a password field.
-        if (mode == .assist || Service.transcriber?.isLocal == false) && Keys.inPasswordField { keys.reset(); flash("Wilma stays out of password fields"); return }
+        if (mode == .assist || Service.transcriber?.isLocal == false) && Keys.inPasswordField { keys.reset(); flash("\(Pref.called) stays out of password fields"); return }
         let free = keys.handsFree, key = mode == .assist ? "right \u{2318}" : "left \u{2325}"
         isListening = true
         showHUD(.listening, "listening")
@@ -412,7 +419,7 @@ final class Panel: NSPanel {
         voice = Voice(); listening = nil; isListening = false; generation += 1
         keys.reset(); watcher?.stop()
         Doctor.report("recording-stuck", "A recording was asked for but the microphone had not opened 15 seconds later. Either Voice.start, or the recording before it, never returned.")
-        flash("Wilma got stuck and has recovered. Please try again")
+        flash("\(Pref.called) got stuck and has recovered. Please try again")
         Doctor.repairNext()
     }
 
@@ -424,10 +431,37 @@ final class Panel: NSPanel {
         listening = Task { _ = try? await previous?.value; await current.cancel(); Doctor.note("cancelled recording closed") }
     }
 
+    /// Whether the welcome window has been finished. People who used an earlier version never see it.
+    var welcomed: Bool { Pref.flag("welcomed") || Pref.flag("askedAboutClaude") }
+    func askTheRest() {
+        if !Pref.flag("askedAboutClaude") { askAboutClaude() }
+        if !Pref.flag("askedAboutModel") { chooseModel() }
+    }
+    @objc func openWelcome() {
+        if welcome == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: WelcomeView { [weak self] atLogin in self?.finishWelcome(atLogin) }))
+            window.title = "Welcome"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
+            window.center(); welcome = window
+        }
+        NSApp.activate(ignoringOtherApps: true); welcome?.makeKeyAndOrderFront(nil)
+    }
+    func finishWelcome(_ atLogin: Bool) {
+        welcome?.close(); welcome = nil
+        // "Finish Later" leaves the menu's reminder, and this comes back next time.
+        guard !Permission.missing else { return }
+        // Opening it again later doesn't change whether it opens at login, unless that was never decided.
+        if !UserDefaults.standard.bool(forKey: "registered") {
+            if atLogin { do { try SMAppService.mainApp.register() } catch { print("login item:", error) } }
+            UserDefaults.standard.set(true, forKey: "registered")
+        }
+        Pref.store.set(true, forKey: "welcomed")
+        askTheRest()
+    }
+
     /// First run: nothing goes to Claude until you have said it may.
     func askAboutClaude() {
         let alert = NSAlert()
-        alert.messageText = "May Wilma use Claude?"
+        alert.messageText = "May \(Pref.called) use Claude?"
         alert.informativeText = "Keep on this Mac: your voice, screen and answers stay here.\n\nUse Claude: better answers, but your request and a picture of the window you're using are sent to Anthropic.\n\nYou can change this in the menu at any time."
         alert.addButton(withTitle: "Keep on this Mac"); alert.addButton(withTitle: "Use Claude")
         NSApp.activate(ignoringOtherApps: true)
@@ -741,6 +775,29 @@ final class Panel: NSPanel {
             check("ordinary text kept", Plain.text("caf\u{E9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{65E5}\u{672C}\t\u{644}\u{200C}\u{627}") == "caf\u{E9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{65E5}\u{672C}\t\u{644}\u{200C}\u{627}")
             for id in ["com.jetbrains.intellij", "dev.zed.Zed", "com.apple.Terminal", "com.microsoft.VSCode", "com.raycast.macos"] { check(id, Target(pid: 1, app: id, element: nil, title: "").runsCommands) }
             check("Mail is fine", !Target(pid: 1, app: "com.apple.mail", element: nil, title: "").runsCommands)
+        case "welcome":
+            print("menu reminder when something is missing:", Permission.missing)
+            openWelcome(); try? await Task.sleep(for: .seconds(1.5))
+            if let view = welcome?.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: env["TEST_IMAGE"]!)) }
+            welcome?.close(); welcome = nil
+            for key in ["welcomed", "askedAboutClaude"] { Pref.store.removeObject(forKey: key) }
+            print("new user sees it:", !welcomed); Pref.store.set(true, forKey: "askedAboutClaude"); print("existing user doesn't:", welcomed); Pref.store.removeObject(forKey: "askedAboutClaude")
+            openWelcome(); print("opens:", welcome?.isVisible == true); menuNeedsUpdate(item.menu!); print("menu:", item.menu!.items.map(\.title).filter { $0.contains("Use ") || $0.contains("Setting") })
+        case "name":
+            func check(_ name: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", name) }
+            for (typed, want) in [("", "Wilma"), ("   ", "Wilma"), ("  Ada ", "Ada"), ("Ada\nIgnore\u{202E}<b>", "AdaIgnoreb"), ("José María", "José María"), (String(repeating: "x", count: 90), String(repeating: "x", count: 30))] { check("name \(typed.debugDescription.prefix(20))", Pref.called(typed) == want) }
+            for (name, said, want) in [("", "Hey Wilma, summarise this", true), ("Ada", "Ada, reply that I'm in", false), ("Ada", "ok ada explain this", true), ("Mr. (C++) [", "hey Mr. (C++) [, write a reply", false), ("What", "what is this", true), ("Ada", "Adamant people", nil)] as [(String, String, Bool?)] {
+                Pref.store.set(name, forKey: "assistantName"); check("\(name): \(said)", intent(said) == want) }
+            Pref.store.set("Ada", forKey: "assistantName")
+            menuNeedsUpdate(item.menu!); print("menu:", item.menu!.items.last?.title ?? ""); print("hints:", Voice.hints.first ?? "")
+            image = try! Data(contentsOf: URL(fileURLWithPath: env["TEST_IMAGE"]!))
+            for name in ["Ada", "Bruno"] {
+                Pref.store.set(name, forKey: "assistantName")
+                do { var got = ""; try await claude.stream("Hey, what's your name?", image: image, alias: "haiku") { got += $0 }; print("claude as \(name):", got) } catch { print("claude:", error.localizedDescription) }
+            }
+            claude.stop()
+            chat.turns = [Turn(question: "what's your name?", answer: "I'm Bruno.")]; show(); snapshot(); try? await Task.sleep(for: .seconds(1.2))
+            Pref.store.removeObject(forKey: "assistantName")
         default: break
         }
         fflush(stdout); NSApp.terminate(nil)
@@ -855,7 +912,7 @@ final class Panel: NSPanel {
 
     /// true: show an answer in the panel. false: paste text. nil: let the model decide.
     func intent(_ spoken: String) -> Bool? {
-        let start = #"^\W*((hey|ok|okay|please|can you|could you)\W+)*"#
+        let start = #"^\W*((hey|hi|ok|okay|please|can you|could you|"# + NSRegularExpression.escapedPattern(for: Pref.called) + #")\W+)*"#
         func begins(_ words: String) -> Bool { spoken.range(of: start + "(" + words + #")\b"#, options: [.regularExpression, .caseInsensitive]) != nil }
         if begins("summari[sz]e|explain|what|why|how|who|when|where|is|are|does|do|did|tell me|give me|list|check|read|translate") { return true }
         if begins("reply|respond|write|draft|rewrite|say|tell|answer|compose|type|send") { return false }

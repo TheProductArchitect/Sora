@@ -41,7 +41,7 @@ struct PanelView: View {
                 Orb(state: model.busy ? .thinking : .idle, size: 40, tint: tint)
                 VStack(alignment: .leading, spacing: 4) {
                     Eyebrow(text: Date().formatted(.dateTime.weekday(.wide).day().month(.wide)), color: theme.recessive)
-                    Text("wilma").font(.system(size: 22, weight: .heavy)).tracking(-0.5).foregroundStyle(theme.foreground)
+                    Text(Pref.called(name).lowercased()).font(.system(size: 22, weight: .heavy)).tracking(-0.5).foregroundStyle(theme.foreground).lineLimit(1).minimumScaleFactor(0.6)
                 }
                 Spacer()
                 Button("done") { model.close() }.buttonStyle(Pressable())
@@ -68,6 +68,7 @@ struct PanelView: View {
         }
     }
 
+    @AppStorage("assistantName", store: Pref.store) private var name = ""
     private var rule: some View { Rectangle().fill(theme.hairline).frame(height: 0.5) }
 
     private func turnView(_ turn: Turn) -> some View {

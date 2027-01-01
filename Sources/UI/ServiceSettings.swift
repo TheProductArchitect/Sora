@@ -119,6 +119,7 @@ struct AssistantSettings: View {
     @AppStorage("localModel", store: Pref.store) private var local = ""
     @AppStorage("localOnly", store: Pref.store) private var localOnly = true
     @AppStorage("otherCloud", store: Pref.store) private var allowed = false
+    @AppStorage("assistantName", store: Pref.store) private var name = ""
     @State private var locals: [String]?
     @State private var adding = Pref.text("openSetup")      // the service being set up, if any
     @State private var refresh = 0                          // keys and models are kept outside this page
@@ -144,6 +145,9 @@ struct AssistantSettings: View {
             } header: { Text("Answers your questions and writes for you") } footer: {
                 Text("Automatic uses Claude Sonnet if you allow Claude and have Claude Code, and your local model otherwise. This doesn't change who transcribes your voice.")
             }
+            Section {
+                TextField("Name", text: $name, prompt: Text("Wilma"))
+            } footer: { Text("Call your assistant whatever you like. Leave it empty for Wilma. macOS still lists the app as Wilma, for example when it asks for permission.") }
             Section {
                 Picker("Set up", selection: $adding) {
                     Text("Choose a service").tag("")
@@ -176,7 +180,7 @@ struct AssistantSettings: View {
 
     private var note: String {
         guard let service else { return "Only needed if you want answers from OpenAI, DeepSeek, Gemini or others, with your own key." }
-        let pictures = " If a model can't see pictures, Wilma reads the words on your screen and sends those."
+        let pictures = " If a model can't see pictures, \(Pref.called) reads the words on your screen and sends those."
         return switch service.id {
         case "lmstudio": "Runs on this Mac. In LM Studio, load a model and start its server first." + pictures
         case "custom": "Any service that works like OpenAI's. It has to use https, unless it runs on this Mac." + pictures
@@ -252,8 +256,8 @@ private struct MicrophoneSection: View {
                 if missing { Text(name + " (not connected)").tag(chosen) }
             }
             if connected.isEmpty { Text("No microphone is connected.").font(.callout).foregroundStyle(.red) }
-            else if missing { Text("\(name) isn't connected, so Wilma is using \(standard?.name ?? "another microphone").").font(.callout).foregroundStyle(.secondary) }
-        } footer: { Text("If you connect or disconnect one while you talk, Wilma switches and carries on.") }
+            else if missing { Text("\(name) isn't connected, so \(Pref.called) is using \(standard?.name ?? "another microphone").").font(.callout).foregroundStyle(.secondary) }
+        } footer: { Text("If you connect or disconnect one while you talk, \(Pref.called) switches and carries on.") }
         .onReceive(NotificationCenter.default.publisher(for: Microphone.changed).receive(on: RunLoop.main)) { _ in connected = Microphone.connected; standard = Microphone.standard }
         .onAppear { Microphone.watch(); connected = Microphone.connected; standard = Microphone.standard }
     }
@@ -323,6 +327,6 @@ struct TranscriptionSettings: View {
         guard let service, service != Service.mac else { return apart }
         let after = "You see Apple's words while you speak, and get those if it can't be reached. The names in You are sent as spelling hints. " + apart
         if service == Service.whisper { return "Works with any server that has OpenAI's audio/transcriptions address, such as whisper.cpp started with --inference-path /v1/audio/transcriptions. " + after }
-        return "It charges you for each recording, and Wilma can't hide secrets you say out loud. The same \(service.name) key works for Assistant. " + after
+        return "It charges you for each recording, and \(Pref.called) can't hide secrets you say out loud. The same \(service.name) key works for Assistant. " + after
     }
 }

@@ -129,7 +129,7 @@ struct Service: Identifiable, Equatable {
             case 401, 403: "\(called) didn't accept the key. Check it in Settings > Assistant."
             case 402: "Your \(called) account has no credit left."
             case 429: "\(called) says you have reached a limit. Try again later, or check your account."
-            case 300..<400: "\(called) tried to send Wilma to another address, so nothing more was sent."
+            case 300..<400: "\(called) tried to send \(Pref.called) to another address, so nothing more was sent."
             default: "\(called) could not answer (error \(status))."
         }
         let hint = picture && (status == 400 || status == 404 || status == 422) ? " If this model can't see pictures, turn that off in Settings > Assistant." : ""
