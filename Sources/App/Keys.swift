@@ -83,7 +83,7 @@ enum Mode { case dictate, assist }
         DispatchQueue.main.asyncAfter(deadline: .now() + restoreAfter) {
             guard original?.change == change else { return }
             original = nil
-            if board.changeCount == change && !saved.isEmpty { board.prepareForNewContents(with: .currentHostOnly); board.writeObjects(saved) }
+            if board.changeCount == change { board.prepareForNewContents(with: .currentHostOnly); if !saved.isEmpty { board.writeObjects(saved) } }
         }
         return true
     }

@@ -13,10 +13,11 @@ private final class Heard: Sendable {
 /// What was said, kept in memory for a service that transcribes. Written from the audio thread.
 private final class Tape: @unchecked Sendable {
     private let lock = NSLock()
-    private var sound = Data(), rate = 0
+    private var sound = Data(), rate = 0, full = false
     func add(_ buffer: AVAudioPCMBuffer) {
         guard let samples = buffer.int16ChannelData?[0], buffer.format.channelCount == 1 else { return }
-        lock.withLock { rate = Int(buffer.format.sampleRate); sound.append(Data(bytes: samples, count: Int(buffer.frameLength) * 2)) }
+        // Twenty minutes is enough for another transcriber. After that only Apple's words are kept, so a forgotten recording can't fill the memory.
+        lock.withLock { if full || sound.count > 20 * 60 * 32_000 { full = true; sound = Data(); return }; rate = Int(buffer.format.sampleRate); sound.append(Data(bytes: samples, count: Int(buffer.frameLength) * 2)) }
     }
     /// The recording as a WAV file.
     var wav: Data? {
@@ -62,13 +63,27 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
 
 @MainActor final class Voice {
     private(set) var downloading = false
-    private let engine = AVAudioEngine()
+    private let keeps: Bool
+    /// Keeps the recording even if Apple is transcribing, to compare others with it.
+    init(keeps: Bool = false) { self.keeps = keeps }
+    private var microphone: Microphone?
+    /// True when a whole recording had no sound at all, as from a muted microphone.
+    private(set) var silent = false
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var results: Task<String, Error>?
     private var heard = Heard(), tape: Tape?
+    private var soFar = "", progress = false     // the words up to now, and whether new ones came lately
     /// The last recording, if a service is going to transcribe it.
     var recording: Data? { tape?.wav }
+
+    /// The language you speak, such as "en".
+    nonisolated static var spoken: String? {
+        let chosen = Pref.text("language")
+        return (chosen.isEmpty ? Locale.current : Locale(identifier: chosen)).language.languageCode?.identifier
+    }
+    /// Your names and words, as spelling hints.
+    nonisolated static var hints: [String] { Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } } }
 
     private func transcriber() async throws -> Ear {
         guard let ear = await Ear.find() else { throw Failure(errorDescription: "Apple speech recognition is not available") }
@@ -98,6 +113,7 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
             for try await result in found {
                 let (words, done) = read(result), text = String(words.characters)
                 if done { final += text; pending = "" } else { pending = text }
+                soFar = final + pending; progress = true
                 onText(final + pending)
             }
             return (final + pending).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -109,13 +125,14 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
         else { throw Failure(errorDescription: "No usable audio format") }
         let analyzer = SpeechAnalyzer(modules: [module])
-        if !Pref.names.isEmpty {
-            let context = AnalysisContext(); context.contextualStrings[.general] = Pref.names
+        let words = Voice.hints + (Pref.flag("learn") ? Learn.shared.words.suffix(50) : [])
+        if !words.isEmpty {
+            let context = AnalysisContext(); context.contextualStrings[.general] = words
             try await analyzer.setContext(context)
         }
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        input = continuation; self.analyzer = analyzer; heard = Heard()
-        tape = Service.transcriber == nil ? nil : Tape()
+        input = continuation; self.analyzer = analyzer; heard = Heard(); soFar = ""
+        tape = keeps || Service.transcriber != nil ? Tape() : nil
         switch ear {
         case .newer(let m): results = collect(m.results, { ($0.text, $0.isFinal) }, onText)
         case .dictation(let m): results = collect(m.results, { ($0.text, $0.isFinal) }, onText)
@@ -135,45 +152,36 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
         return error == nil ? out : nil
     }
 
-    private nonisolated static func tap(_ node: AVAudioInputNode, _ source: AVAudioFormat, _ converter: AVAudioConverter,
-                                        _ target: AVAudioFormat, _ input: AsyncStream<AnalyzerInput>.Continuation, _ heard: Heard, _ tape: Tape?,
-                                        _ onLevel: @escaping @MainActor (CGFloat) -> Void) {
-        node.installTap(onBus: 0, bufferSize: 2048, format: source) { buffer, _ in
-            if let out = convert(buffer, converter, target) { tape?.add(out); input.yield(AnalyzerInput(buffer: out)); heard.mark() }
-            guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
-            var sum: Float = 0
-            for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
-            let level = CGFloat(min(1, (sum / Float(buffer.frameLength)).squareRoot() * 12))
-            Task { @MainActor in onLevel(level) }
-        }
-    }
-
-    func start(onLevel: @escaping @MainActor (CGFloat) -> Void, onText: @escaping @MainActor (String) -> Void) async throws {
+    /// `onMove` is told when the sound starts coming from another microphone, or nil if there is none left.
+    func start(onLevel: @escaping @MainActor (CGFloat) -> Void, onMove: @escaping @MainActor (String?) -> Void = { _ in }, onText: @escaping @MainActor (String) -> Void) async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure(errorDescription: "Allow Microphone for Wilma in System Settings") }
+        guard Microphone.current != nil else { throw Failure(errorDescription: "No microphone found") }
+        silent = false
         let format = try await begin(onText)
         try Task.checkCancellation()
-        let node = engine.inputNode, source = node.outputFormat(forBus: 0)
-        guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: format), let input
-        else { throw Failure(errorDescription: "No microphone found") }
-        Voice.tap(node, source, converter, format, input, heard, tape, onLevel)
-        engine.prepare()
-        try engine.start()
+        guard let input else { throw CancellationError() }
+        let microphone = Microphone(format: format, onSound: { [heard, tape] in tape?.add($0); input.yield(AnalyzerInput(buffer: $0)); heard.mark() },
+                                    onLevel: { level in Task { @MainActor in onLevel(level) } }, onMove: { name in Task { @MainActor in onMove(name) } })
+        self.microphone = microphone
+        try await microphone.start()
     }
 
     /// Stops listening and returns everything that was said.
     func finish() async throws -> String {
-        stopMicrophone()
+        await stopMicrophone()
         // Apple's analyzer never finishes if it was given no sound, and the next recording waits for this one.
         guard let analyzer, heard.any else { await cancel(); return "" }
         let results = self.results
         self.analyzer = nil; self.results = nil
-        // Never let one stuck recording block every later one: after ten seconds, give up on it and move on.
+        // Never let one stuck recording block every later one: after ten seconds without a new word, give up on it and move on.
+        // A slow Mac or a very long recording gets the time it needs, and whatever was heard by then is kept.
         return try await withCheckedThrowingContinuation { (reply: CheckedContinuation<String, Error>) in
             var waiting = true
             func answer(_ result: Result<String, Error>) { if waiting { waiting = false; reply.resume(with: result) } }
             let limit = Task { @MainActor in
-                try await Task.sleep(for: .seconds(10))
-                answer(.failure(Stuck()))
+                repeat { progress = false; try await Task.sleep(for: .seconds(10)) } while progress
+                let kept = soFar.trimmingCharacters(in: .whitespacesAndNewlines)
+                answer(kept.isEmpty ? .failure(Stuck()) : .success(kept))
                 results?.cancel(); await analyzer.cancelAndFinishNow()
             }
             Task { @MainActor in
@@ -188,27 +196,30 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
 
     /// Stops listening and throws away what was said.
     func cancel() async {
-        stopMicrophone()
+        await stopMicrophone()
         results?.cancel(); tape = nil
         await analyzer?.cancelAndFinishNow()
         analyzer = nil; results = nil
     }
 
-    private func stopMicrophone() {
-        if engine.isRunning { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+    private func stopMicrophone() async {
+        if let microphone { self.microphone = nil; silent = await !microphone.stop() }
         input?.finish(); input = nil
     }
 
     #if TESTHOOKS
     /// Test builds only: transcribe an audio file through the same pipeline.
-    func transcribe(file url: URL) async throws -> String {
+    func transcribe(file url: URL) async throws -> String { try await feed(file: url); return try await finish() }
+
+    func feed(file url: URL) async throws {
         let format = try await begin { _ in }
         let file = try AVAudioFile(forReading: url)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-              let converter = AVAudioConverter(from: file.processingFormat, to: format) else { return "" }
-        try file.read(into: buffer)
-        if let out = Voice.convert(buffer, converter, format) { tape?.add(out); input?.yield(AnalyzerInput(buffer: out)); heard.mark() }
-        return try await finish()
+        guard let converter = AVAudioConverter(from: file.processingFormat, to: format) else { return }
+        // In pieces, as a microphone would.
+        while file.framePosition < file.length, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.processingFormat.sampleRate)) {
+            try file.read(into: buffer)
+            if let out = Voice.convert(buffer, converter, format) { tape?.add(out); input?.yield(AnalyzerInput(buffer: out)); heard.mark() }
+        }
     }
 
     /// Test builds only: feed a file at speaking speed and report when the first words appear.

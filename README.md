@@ -20,23 +20,34 @@ Dictation works straight away. For answers about your screen, Wilma helps you pi
 - "fact check this" or "search the web for..." searches, after showing you the terms.
 
 ## Models
-Pick who answers under Model in the menu.
+Pick who answers in Settings > Assistant, or under Assistant in the menu. Both show what is in use. Who transcribes your voice is a separate choice, below.
 - **On this Mac:** any open model in [Ollama](https://ollama.com), such as Qwen, Llama, Gemma or DeepSeek R1. Choose Local Model finds the ones you
   have or downloads one by name. LM Studio works too.
 - **Claude**, through Claude Code.
-- **With your own API key:** OpenAI, DeepSeek, Gemini, Groq, OpenRouter, or any service that works like OpenAI's. Set them up in Settings > Models. Keys are kept in
+- **With your own API key:** OpenAI, DeepSeek, Gemini, Groq, OpenRouter, or any service that works like OpenAI's. Set them up in Settings > Assistant. Keys are kept in
   your Keychain, and the company charges you for what you use. ChatGPT and Gemini subscriptions don't include API use.
 
 Models that can't see pictures get the words on your screen, read by your Mac.
 
 ## Transcription
-Apple's transcribers are used unless you change it, and nothing you say leaves your Mac. In Settings > Voice you can pick from over 60 languages and regions, or have
+Apple's transcribers are used unless you change it, and nothing you say leaves your Mac. In Settings > Transcription you can pick from over 60 languages and regions, or have
 recordings transcribed by something else:
-- **Whisper, on this Mac.** Run `brew install whisper-cpp`, then download a model in Settings (148 to 574 MB). Nothing leaves your Mac.
+- **Parakeet or Whisper, on this Mac.** Run `brew install whisper-cpp`, then download a model in Settings (148 to 669 MB). Nothing leaves your Mac.
+  Try [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (by NVIDIA, CC BY 4.0) first for English and 24 other European languages, and Whisper Large for the rest.
 - **OpenAI, or Whisper on Groq,** with your own API key.
 - **A server you run yourself,** for example `whisper-server -m ggml-large-v3-turbo.bin --inference-path /v1/audio/transcriptions`.
 
 If one of these fails, you get Apple's transcription instead.
+
+Not sure which to use? Under "Which one hears you best?" in Settings > Transcription, say a few sentences and see what Apple and each model you have downloaded
+wrote, side by side. The recording stays on your Mac and isn't saved.
+
+## Learning from your corrections
+Turn on "Learn from my corrections" in Settings > You. After typing what you dictated, Wilma looks at that text box for up to two minutes. If you change a word to one
+like it, Wilma remembers the pair, encrypted on your Mac, and gets it right next time.
+- A word that isn't in the dictionary is fixed after one correction. An everyday word that should be a name, such as "cloud" for "Claude", takes two.
+- One everyday word for another, such as "there" and "their", is listed but only fixed if you tick it. Changing a fixed word back stops the fix.
+- Password fields and the apps you keep private are skipped. It can't learn in apps that don't show macOS their text, or in languages written without spaces.
 
 ## Security alerts
 If netwatch, a separate local security monitor, is installed in `~/netwatch`, its alerts are under Netwatch in the menu, with a count of new ones beside the icon.
@@ -48,6 +59,10 @@ looks for the cause in a copy of the source (file tools only, no shell), and a s
 and passes review appears in the menu as "Fix Ready to Review"; nothing is installed until you choose Install Fix.
 Each kind of problem is sent at most once a day, three a day in all. Turn it off in Settings > Privacy.
 Reports, patches and logs are in `~/Library/Application Support/Wilma/Repair/incidents`. They never hold audio, screenshots or your words.
+
+## Microphones
+Wilma uses whichever microphone your Mac uses, and follows along when that changes, even while you talk. To always use a particular one,
+choose it under Microphone in the menu or in Settings > Transcription. If it isn't connected, Wilma uses the Mac's until it is back.
 
 ## Build it yourself
     ./install.sh

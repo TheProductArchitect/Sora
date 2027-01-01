@@ -73,6 +73,12 @@ final class Panel: NSPanel {
         hud.isOpaque = false; hud.backgroundColor = .clear; hud.level = .statusBar; hud.ignoresMouseEvents = true
         hud.hidesOnDeactivate = false; hud.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hud.contentView = NSHostingView(rootView: HUDView(model: hudModel))
+        Learn.shared.learned = { [weak self] one in
+            guard let self, !self.isListening, !self.hud.isVisible else { return }
+            let text = "I'll remember \u{201C}\(one.meant)\u{201D}"
+            self.showHUD(.idle, text)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.hudModel.text == text { self.hideHUD() } }
+        }
         keys.onStart = { [weak self] in if self?.enabled == true { self?.startListening($0) } }
         keys.onStop = { [weak self] in if self?.enabled == true { self?.stopListening($0) } }
         keys.onCancel = { [weak self] in self?.cancelListening() }
@@ -142,9 +148,10 @@ final class Panel: NSPanel {
         }
         menu.addItem(SwitchRow.item("Web search", "Only when you ask", Pref.flag("web")) { Pref.store.set($0, forKey: "web") })
         menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: "Model"))
+        menu.addItem(.sectionHeader(title: "Assistant \u{00B7} answers from"))
         for name in choices {
-            let entry = NSMenuItem(title: name, action: #selector(pick), keyEquivalent: "")
+            let entry = NSMenuItem(title: Assistant.title(name), action: #selector(pick), keyEquivalent: "")
+            entry.representedObject = name
             entry.target = self; entry.state = name == menuChoice ? .on : .off; menu.addItem(entry)
         }
         for service in Service.answers where service.problem() == nil {
@@ -153,7 +160,11 @@ final class Panel: NSPanel {
             entry.target = self; entry.state = "service:" + service.id == menuChoice ? .on : .off; menu.addItem(entry)
         }
         let choose = NSMenuItem(title: "Choose Local Model\u{2026}", action: #selector(chooseModel), keyEquivalent: ""); choose.target = self; menu.addItem(choose)
-        let more = NSMenuItem(title: "Other Services\u{2026}", action: #selector(openServices), keyEquivalent: ""); more.target = self; menu.addItem(more)
+        let more = NSMenuItem(title: "Assistant Settings\u{2026}", action: #selector(openServices), keyEquivalent: ""); more.target = self; menu.addItem(more)
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Transcription"))
+        let hears = NSMenuItem(title: Service.nowTranscribing.who + "\u{2026}", action: #selector(openVoice), keyEquivalent: ""); hears.target = self; hears.state = .on; menu.addItem(hears)
+        menu.addItem(microphones())
         menu.addItem(.separator())
         netwatchItem = nil; showNetwatch(in: menu)
         if Doctor.ready != nil {
@@ -170,6 +181,7 @@ final class Panel: NSPanel {
             let short = lastDictation.replacingOccurrences(of: "\n", with: " ")
             let copy = NSMenuItem(title: short.count > 60 ? "\u{2026}" + short.suffix(60) : short, action: #selector(copyDictation), keyEquivalent: "")
             copy.target = self; copy.toolTip = lastDictation; menu.addItem(copy)
+            let wrong = NSMenuItem(title: "Got It Wrong? Compare Transcribers\u{2026}", action: #selector(openVoice), keyEquivalent: ""); wrong.target = self; menu.addItem(wrong)
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "Quit Wilma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -216,6 +228,24 @@ final class Panel: NSPanel {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string)
     }
     @objc func pick(_ sender: NSMenuItem) { menuChoice = sender.representedObject as? String ?? sender.title; prepare() }
+    /// The microphones to choose from, with the one in use in the title.
+    func microphones() -> NSMenuItem {
+        let item = NSMenuItem(title: "Microphone \u{00B7} " + (Microphone.current?.name ?? "none connected"), action: nil, keyEquivalent: ""), menu = NSMenu()
+        let chosen = Pref.text("microphone")
+        func add(_ title: String, _ device: Microphone.Device?) {
+            let entry = NSMenuItem(title: title, action: #selector(pickMicrophone), keyEquivalent: "")
+            entry.target = self; entry.representedObject = device.map { [$0.id, $0.name] }; entry.state = (device?.id ?? "") == chosen ? .on : .off; menu.addItem(entry)
+        }
+        add("Same as this Mac" + (Microphone.standard.map { " (\($0.name))" } ?? ""), nil)
+        menu.addItem(.separator())
+        for device in Microphone.connected { add(device.name, device) }
+        item.submenu = menu
+        return item
+    }
+    @objc func pickMicrophone(_ sender: NSMenuItem) {
+        let picked = sender.representedObject as? [String]
+        Microphone.choose(picked.map { Microphone.Device(id: $0[0], name: $0[1]) })
+    }
     @objc func copyDictation() {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastDictation, forType: .string)
     }
@@ -241,9 +271,10 @@ final class Panel: NSPanel {
     }
 
     @objc func openServices() { Pref.store.set("models", forKey: "settingsTab"); openSettings() }
+    @objc func openVoice() { Pref.store.set("voice", forKey: "settingsTab"); openSettings() }
     @objc func openSettings() {
         if settings == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() })))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() }, chooseLocal: { [weak self] in self?.chooseModel() })))
             window.title = "Wilma Settings"; window.styleMask = [.titled, .closable]; window.isReleasedWhenClosed = false
             window.center(); settings = window
         }
@@ -362,6 +393,7 @@ final class Panel: NSPanel {
             _ = try? await previous?.value
             try Task.checkCancellation()
             try await current.start(onLevel: { [weak self] level in self?.hudModel.level = level },
+                                  onMove: { [weak self] name in self?.hudModel.hint = name.map { "now using " + $0 } ?? "the microphone was disconnected. connect one, or finish" },
                                   onText: { [weak self] text in if !text.isEmpty && Pref.flag("showWords") { self?.hudModel.text = Speech_.clean(text) } })
             Doctor.note("microphone open")
         }
@@ -421,20 +453,24 @@ final class Panel: NSPanel {
         destination = Target.current()
         let current = voice
         Doctor.note("recording ended")
+        let before = transcribing
         let finishing = Task {
             do {
                 try await started?.value
                 let text = try await current.finish()
                 Doctor.note("transcription finished")
-                return (text, current.recording)
+                return (text, current.recording, current.silent)
             }
             catch { await current.cancel(); throw error }
         }
         listening = Task { _ = try? await finishing.value }
         Task {
             do {
-                var (words, recording) = try await finishing.value
+                var (words, recording, silent) = try await finishing.value
+                // One transcriber at a time, so two recordings in a row don't need twice the memory.
+                _ = await before?.result
                 if number != generation { return }
+                if words.isEmpty && silent { flash("No sound from \(Microphone.current?.name ?? "the microphone"). Is it muted?"); return }
                 var problem = ""
                 // Apple's words are what you saw while speaking, and what you get if the service can't be reached.
                 if !words.isEmpty, let recording, let service = Service.transcriber {
@@ -444,7 +480,7 @@ final class Panel: NSPanel {
                     do { words = try await asking.value } catch { problem = error.localizedDescription + " Used Apple's transcription." }
                     if number != generation { return }
                 }
-                let spoken = Speech_.clean(words)
+                let spoken = Learn.shared.fix(Speech_.clean(words))
                 if spoken.isEmpty { hideHUD() }
                 else if mode == .dictate { hideHUD(); dictate(spoken); if !problem.isEmpty { flash(problem) } }
                 else { await handle(spoken, watching) }
@@ -467,15 +503,16 @@ final class Panel: NSPanel {
     }
 
     /// Your own words: typed where you are, on one line if that is a terminal.
-    func dictate(_ text: String) {
+    func dictate(_ raw: String) {
         let now = Target.current()
-        let safe = now.runsCommands ? text.replacingOccurrences(of: "\n", with: " ") : text
+        let text = Plain.text(raw), safe = now.runsCommands ? text.replacingOccurrences(of: "\n", with: " ") : text
         if !Keys.inPasswordField { lastDictation = safe; History.add(Record(kind: "dictation", request: safe, result: safe, app: now.app)) }
-        if let reason = holdReason(now, ownWords: true) { hold(Turn(question: "your dictation", answer: safe, note: reason)) } else { paste(safe) }
+        if let reason = holdReason(now, ownWords: true) { hold(Turn(question: "your dictation", answer: safe, note: reason)) } else { paste(safe); Learn.shared.watch(safe, in: now) }
     }
 
     /// Text written by a model is never pasted into a terminal, or anywhere you have since left.
-    func deliver(_ text: String) {
+    func deliver(_ raw: String) {
+        let text = Plain.text(raw)
         let now = currentTarget()
         let reason = holdReason(now) ?? (now.runsCommands ? "not pasted: this app can run commands. Read it first, then copy." : nil)
         if let reason { chat.turns[0].note = reason; hideHUD(); show() } else { hideHUD(); paste(text) }
@@ -578,7 +615,20 @@ final class Panel: NSPanel {
     func runTest() async {
         let env = ProcessInfo.processInfo.environment
         if let folder = env["TEST_PICKER"] { return await testPicker(folder) }
+        if env["TEST_LEARN"] != nil { return await testLearn() }
+        if let what = env["TEST_CHAOS"] { return await testChaos(what) }
         if let folder = env["TEST_SETTINGS"] { return await testSettings(folder) }
+        if let picture = env["TEST_COMPARE_PICTURE"] {
+            let host = NSHostingView(rootView: TranscriptionSettings(getLanguage: { nil }).frame(width: 560, height: 900))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = host; window.orderFrontRegardless()
+            try? await Task.sleep(for: .seconds(Double(env["TEST_WAIT"] ?? "") ?? 8))
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: picture))
+            }
+            return NSApp.terminate(nil)
+        }
         if env["TEST_DOWNLOAD"] != nil {
             var seen: [Int] = []
             do { try await Whisper.download(Whisper.model) { seen.append(Int($0 * 100)) }; print("downloaded, ready: \(Whisper.model.here), progress: \(seen)") }
@@ -589,6 +639,7 @@ final class Panel: NSPanel {
             for service in Service.answers + [Service.whisper] {
                 print("\(service.id): \(service.problem() ?? "ready") | sees pictures: \(service.seesPictures)")
             }
+            if let menu = item.menu { menuNeedsUpdate(menu); print("menu:", menu.items.map { ($0.state == .on ? "[x] " : "") + $0.title }.filter { !$0.isEmpty }.joined(separator: " | ")) }
             do { print("models:", try await Service.answers.last!.models()) } catch { print("models:", error.localizedDescription) }
             print("ollama:", await Ollama.installed()?.map { "\($0.name) \($0.vision)" } ?? [], "languages:", await Voice.languages().count)
             fflush(stdout); return NSApp.terminate(nil)
@@ -627,16 +678,130 @@ final class Panel: NSPanel {
         try? await Task.sleep(for: .seconds(1)); NSApp.terminate(nil)
     }
 
-    /// Saves a picture of the Models and Voice settings for each service.
+    /// Puts Wilma through what goes wrong in real life. Scripts set up the trouble; this reports how Wilma took it.
+    func testChaos(_ what: String) async {
+        let env = ProcessInfo.processInfo.environment
+        func memory() -> Int { var info = mach_task_basic_info(), n = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / 4)
+            _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &n) } }
+            return Int(info.resident_size / 1_000_000) }
+        let began = Date(), start = memory()
+        func say(_ text: String) { print(String(format: "%@ | %.1fs | +%d MB", text, Date().timeIntervalSince(began), memory() - start)); fflush(stdout) }
+        switch what {
+        case "transcribe":
+            let sound = (try? Data(contentsOf: URL(fileURLWithPath: env["TEST_SOUND"]!))) ?? Data()
+            do { let text = try await Whisper.transcribe(sound); say("words: " + text.prefix(300)) } catch { say("handled: " + error.localizedDescription) }
+        case "cancel":
+            let sound = (try? Data(contentsOf: URL(fileURLWithPath: env["TEST_SOUND"]!))) ?? Data()
+            let work = Task { try await Whisper.transcribe(sound) }
+            try? await Task.sleep(for: .seconds(1)); work.cancel()
+            do { _ = try await work.value; say("finished anyway") } catch { say("stopped: \(type(of: error))") }
+        case "model":
+            image = (try? Data(contentsOf: URL(fileURLWithPath: env["TEST_IMAGE"] ?? ""))) ?? Data(); choice = "pretend:1b"; localModels = [.init(name: "pretend:1b", bytes: 1, vision: true)]
+            var got = 0
+            do { try await generate([("user", "hello")]) { got += $0.count }; say("answered with \(got) characters") } catch { say("handled: " + error.localizedDescription) }
+        case "claude":
+            do { var got = ""; try await claude.stream("Reply with the single word ready.", image: image.isEmpty ? try Data(contentsOf: URL(fileURLWithPath: env["TEST_IMAGE"]!)) : image, alias: "haiku") { got += $0 }; say("claude: " + got) } catch { say("claude: " + error.localizedDescription) }
+            claude.stop()
+        case "download":
+            do { try await Whisper.download(Whisper.model) { _ in }; say("saved") } catch { say("handled: " + error.localizedDescription) }
+            print("looks ready:", Whisper.model.here, "files:", (try? FileManager.default.contentsOfDirectory(atPath: Whisper.folder.path)) ?? [])
+        case "history":
+            for i in 1...400 { History.add(Record(kind: "dictation", request: "line \(i) " + String(repeating: "x", count: 4000), result: "r")) }
+            say("main thread free again"); History.settle(); say("written")
+            let kept = History.all(); print("readable:", kept.count); History.add(Record(kind: "dictation", request: "after", result: "r")); History.settle()
+            print("one more afterwards is readable:", History.all().contains { $0.request == "after" } )
+        case "corrections":
+            print("loaded:", Learn.shared.all.count); Learn.shared.note("ask Kamil", "ask Camille"); print("now:", Learn.shared.all.count)
+        case "microphone":
+            print("connected:", Microphone.connected.count, "| has a current one:", Microphone.current != nil)
+            var levels = 0, moves: [String] = []
+            func record(_ seconds: Double, _ during: () async -> Void = {}) async -> String {
+                levels = 0; moves = []
+                do { try await voice.start(onLevel: { _ in levels += 1 }, onMove: { moves.append($0 ?? "none left") }, onText: { _ in }) } catch { await voice.cancel(); return "handled: " + error.localizedDescription }
+                try? await Task.sleep(for: .seconds(seconds)); await during()
+                await voice.cancel()       // the sound is thrown away, never written down
+                return "sound pieces \(levels), moves \(moves), silent \(voice.silent)"
+            }
+            say("normal: " + (await record(1)))
+            for _ in 1...15 { _ = await record(0.02) }
+            say("15 very quick ones, then normal: " + (await record(0.6)))
+            say("choice changed while talking: " + (await record(0.5) { Microphone.choose(Microphone.connected.first { $0 != Microphone.standard } ?? .init(id: "gone", name: "Gone")); try? await Task.sleep(for: .seconds(1)); print("  pieces after the change:", levels) }))
+            Microphone.choose(.init(id: "not-there", name: "Old headset")); say("chosen one missing: " + (await record(0.6)))
+            Microphone.choose(nil)
+            say("unplugged while talking, then back: " + (await record(0.5) {
+                Microphone.pretendNone = true; NotificationCenter.default.post(name: Microphone.changed, object: nil); try? await Task.sleep(for: .seconds(0.5)); let then = levels
+                Microphone.pretendNone = false; NotificationCenter.default.post(name: Microphone.changed, object: nil); try? await Task.sleep(for: .seconds(1)); print("  pieces after it came back:", levels - then) }))
+            Microphone.pretendNone = true; say("none at all: " + (await record(0.3))); Microphone.pretendNone = false
+            for _ in 1...100 { NotificationCenter.default.post(name: Microphone.changed, object: nil) }
+            say("after 100 change messages: " + (await record(0.6)))
+        case "text":
+            func check(_ name: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", name) }
+            check("terminal codes", Plain.text("a\u{1B}[31mb\u{7}") == "a[31mb"); check("backwards text", Plain.text("x\u{202E}y") == "xy")
+            check("hidden letters", Plain.text("hi\u{E0041}\u{200B}") == "hi"); check("line ends", Plain.text("a\r\nb\u{2028}c\rd") == "a\nb\nc\nd")
+            check("ordinary text kept", Plain.text("caf\u{E9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{65E5}\u{672C}\t\u{644}\u{200C}\u{627}") == "caf\u{E9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{65E5}\u{672C}\t\u{644}\u{200C}\u{627}")
+            for id in ["com.jetbrains.intellij", "dev.zed.Zed", "com.apple.Terminal", "com.microsoft.VSCode", "com.raycast.macos"] { check(id, Target(pid: 1, app: id, element: nil, title: "").runsCommands) }
+            check("Mail is fine", !Target(pid: 1, app: "com.apple.mail", element: nil, title: "").runsCommands)
+        default: break
+        }
+        fflush(stdout); NSApp.terminate(nil)
+    }
+
+    /// Corrects words in a real text box, as you would, and checks what was learned.
+    func testLearn() async {
+        func check(_ name: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", name) }
+        func pairs(_ a: String, _ b: String) -> String { Learn.changes(from: a, to: b).map { $0.heard + ">" + $0.meant }.joined(separator: ",") }
+        let learn = Learn.shared
+        learn.forgetAll(); Pref.store.set(true, forKey: "learn")
+        check("one word", pairs("Send it to Kamil today.", "Send it to Camille today.") == "Kamil>Camille")
+        check("two words into one", pairs("run cube control now", "run kubectl now") == "cube control>kubectl")
+        check("reworded", pairs("That was good.", "That was excellent.") == "")
+        check("typed more", pairs("Hello there.", "Hello there. See you soon, thanks") == "")
+        check("deleted", pairs("Hello there my friend", "Hello my friend") == "")
+        check("sentence capital", pairs("so hello there", "Hello there") == "")
+        check("no spaces", pairs("\u{4ECA}\u{65E5}\u{306F}\u{96E8}\u{3067}\u{3059}", "\u{4ECA}\u{65E5}\u{306F}\u{96EA}\u{3067}\u{3059}") == "")
+        check("capitals inside", pairs("push it to github", "push it to GitHub") == "github>GitHub")
+        check("numbers", pairs("call 5551234 now", "call 5551235 now") == "")
+        check("long text", pairs(String(repeating: "word ", count: 590) + "Kamil", String(repeating: "word ", count: 590) + "Camille") == "Kamil>Camille")
+        learn.note("ask Kamil", "ask Camille")
+        check("name fixed at once", learn.fix("Is Kamil here? Kamilla is.") == "Is Camille here? Kamilla is.")
+        learn.note("ask Cloud", "ask Claude"); check("everyday word waits", learn.fix("ask Cloud") == "ask Cloud")
+        learn.note("ask Cloud", "ask Claude"); check("then fixed", learn.fix("ask cloud, now") == "ask Claude, now")
+        learn.note("a Claude in the sky", "a cloud in the sky"); check("changing it back stops it", learn.fix("ask cloud") == "ask cloud")
+        for _ in 1...4 { learn.note("over there", "over their") }; check("everyday pair never by itself", learn.fix("over there") == "over there")
+        check("words to listen for", Set(learn.words) == ["Camille", "Claude"])
+        Pref.store.set(false, forKey: "learn"); check("off means off", learn.fix("Kamil") == "Kamil"); Pref.store.set(true, forKey: "learn")
+        learn.forgetAll()
+        print("allowed to read text boxes:", AXIsProcessTrusted())
+        // A real text box, read the way other apps' are.
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        let box = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        window.contentView = box; NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(box)
+        box.string = "Earlier note. Send it to Kamil today."
+        try? await Task.sleep(for: .seconds(1))
+        // Asked of this app directly, as you may be busy in another one.
+        var found: CFTypeRef?
+        let me = AXUIElementCreateApplication(getpid())
+        _ = await Task.detached { AXUIElementCopyAttributeValue(me, kAXFocusedUIElementAttribute as CFString, &found) }.value
+        let here = Target(pid: getpid(), app: "test", element: found.map { $0 as! AXUIElement }, title: "")
+        learn.watch("Send it to Kamil today.", in: here)
+        try? await Task.sleep(for: .seconds(1.5)); box.string = "Earlier note. Send it to Cam today."
+        try? await Task.sleep(for: .seconds(0.4)); box.string = "Earlier note. Send it to Camille today."
+        try? await Task.sleep(for: .seconds(2)); box.string = ""
+        try? await Task.sleep(for: .seconds(1))
+        check("learned from a real text box", learn.all.map(\.id) == ["kamil\u{2192}Camille"])
+        fflush(stdout); NSApp.terminate(nil)
+    }
+
+    /// Saves a picture of the Assistant and Transcription settings for each choice.
     func testSettings(_ folder: String) async {
-        for (tab, key, ids) in [("models", "serviceShown", Service.answers.map(\.id)), ("voice", "speech", ["apple", "whisper-mac", "openai", "groq", "whisper"])] {
+        for (tab, key, ids) in [("models", "model", ["auto", "claude-opus", "service:openai", "gone:1b"]), ("models", "openSetup", ["openai", "custom"]), ("voice", "speech", ["apple", "whisper-mac", "openai", "groq", "whisper"])] {
             for id in ids {
                 Pref.store.set(tab, forKey: "settingsTab"); Pref.store.set(id, forKey: key)
                 openSettings()
                 try? await Task.sleep(for: .milliseconds(700))
                 if let view = settings?.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                     view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(tab)-\(id).png"))
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(tab)-\(id.replacingOccurrences(of: ":", with: "-")).png"))
                 }
                 settings?.close(); settings = nil
             }

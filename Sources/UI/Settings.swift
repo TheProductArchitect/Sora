@@ -11,7 +11,7 @@ enum Pref {
     static let defaults: [String: Any] = [
         "corner": "topRight", "windowSize": "regular", "textSize": 15.0, "appearance": "system", "accent": "mono",
         "glass": true, "pillPosition": "bottom", "showWords": true, "clearOnClose": false,
-        "localOnly": true, "otherCloud": false, "language": "", "speech": "apple", "whisperModel": "ggml-base.bin", "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "",
+        "localOnly": true, "otherCloud": false, "language": "", "speech": "apple", "microphone": "", "microphoneName": "", "whisperModel": "", "web": true, "askSearch": true, "hideSecrets": true, "keepHistory": true, "keepDays": 0, "historyFolder": "", "askedAboutClaude": false, "askedAboutModel": false, "localModel": "", "selfRepair": true, "allowWholeScreen": true, "myNames": "", "myStyle": "", "learn": false,
         "excluded": ["com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop"],
     ]
     static func register() { store.register(defaults: defaults) }
@@ -36,13 +36,14 @@ enum Pref {
 struct SettingsView: View {
     var changed: () -> Void
     var getLanguage: () async -> String?
+    var chooseLocal: () -> Void
     @AppStorage("settingsTab", store: Pref.store) private var tab = "look"
     var body: some View {
         TabView(selection: $tab) {
             LookSettings(changed: changed).tabItem { Label("Appearance", systemImage: "paintbrush") }.tag("look")
             YouSettings().tabItem { Label("You", systemImage: "person") }.tag("you")
-            ModelSettings().tabItem { Label("Models", systemImage: "cpu") }.tag("models")
-            VoiceSettings(getLanguage: getLanguage).tabItem { Label("Voice", systemImage: "waveform") }.tag("voice")
+            AssistantSettings(changed: changed, chooseLocal: chooseLocal).tabItem { Label("Assistant", systemImage: "sparkles") }.tag("models")
+            TranscriptionSettings(getLanguage: getLanguage).tabItem { Label("Transcription", systemImage: "waveform") }.tag("voice")
             PrivacySettings(changed: changed).tabItem { Label("Privacy", systemImage: "lock") }.tag("privacy")
             HistorySettings().tabItem { Label("History", systemImage: "clock") }.tag("history")
         }
@@ -92,10 +93,26 @@ private struct LookSettings: View {
 private struct YouSettings: View {
     @AppStorage("myNames") var names = ""
     @AppStorage("myStyle") var style = ""
+    @AppStorage("learn", store: Pref.store) private var learn = false
+    @ObservedObject private var learned = Learn.shared
     var body: some View {
         Form {
             Section { TextField("Names", text: $names, prompt: Text("Ada Lovelace, Kubernetes, Xcode"), axis: .vertical).lineLimit(2...4) }
                 header: { Text("Words Wilma should recognise") } footer: { Text("Separate with commas.") }
+            Section {
+                Toggle("Learn from my corrections", isOn: $learn)
+                ForEach(learned.all.reversed()) { one in
+                    HStack {
+                        Text("\(one.heard) \u{2192} \(one.meant)").textSelection(.enabled)
+                        Spacer()
+                        Toggle("Fix", isOn: Binding { one.fixes } set: { learned.set(one, fixes: $0) }).toggleStyle(.checkbox).disabled(!learn).accessibilityLabel("Fix \(one.heard)")
+                        Button("Forget", systemImage: "minus.circle") { learned.forget(one) }.labelStyle(.iconOnly).buttonStyle(.plain)
+                    }
+                }
+                if learned.all.count > 1 { Button("Forget All") { learned.forgetAll() } }
+            } footer: {
+                Text("After typing what you dictated, Wilma looks at that text box for up to two minutes. If you change a word to one like it, Wilma remembers both words, encrypted on this Mac, and gets it right next time. It skips password fields and the apps you keep private.")
+            }
             Section { TextField("Style", text: $style, prompt: Text("Keep it short and friendly. Sign off with my first name."), axis: .vertical).lineLimit(3...6) }
                 header: { Text("How you write") } footer: { Text("Used when Wilma writes for you.") }
         }
@@ -145,8 +162,8 @@ private struct PrivacySettings: View {
             Section {
                 Toggle("Keep Claude off", isOn: $localOnly)
             } footer: {
-                Text(localOnly ? "Nothing goes to Claude. Other cloud services have their own switch, in Models."
-                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Settings > Voice decides who transcribes.")
+                Text(localOnly ? "Nothing goes to Claude. Other cloud services have their own switch, in Assistant."
+                     : "When a Claude model is used, your request and a picture of the window are sent to Anthropic's cloud. Settings > Transcription decides who transcribes.")
             }
             Section {
                 Toggle("Let Claude prepare fixes", isOn: $selfRepair).disabled(localOnly)

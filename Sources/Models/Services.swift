@@ -18,8 +18,8 @@ struct Service: Identifiable, Equatable {
     ]
     /// A Whisper server you run yourself. Apart from the others because it only transcribes.
     static let whisper = Service(id: "whisper", name: "Your own server", home: "http://127.0.0.1:8080/v1", speech: "whisper-1")
-    /// Whisper run by Wilma itself. See Whisper.swift.
-    static let mac = Service(id: "whisper-mac", name: "Whisper, on this Mac", speech: "whisper")
+    /// Whisper or Parakeet, run by Wilma itself. See Whisper.swift.
+    static let mac = Service(id: "whisper-mac", name: "Parakeet or Whisper, on this Mac", speech: "whisper")
     static var transcribers: [Service] { [mac] + answers.filter { !$0.speech.isEmpty } + [whisper] }
 
     // MARK: What you chose
@@ -48,14 +48,23 @@ struct Service: Identifiable, Equatable {
 
     /// Why this can't be used yet, or nil if it can.
     func problem(speaking: Bool = false) -> String? {
-        if self == Service.mac { return Whisper.problem }
+        if self == Service.mac { return Whisper.model.problem }
+        let page = speaking ? "Transcription" : "Assistant"
         if url == nil { return "\(called) needs an address that starts with https." }
-        if !isLocal && !Pref.flag("otherCloud") { return "Other cloud services are off. Turn them on in Settings > Models." }
-        if !isLocal && key.isEmpty { return "Add your \(called) key in Settings > Models." }
-        if !speaking && model.isEmpty { return "Choose a \(called) model in Settings > Models." }
+        if !isLocal && !Pref.flag("otherCloud") { return "Other cloud services are off. Turn them on in Settings > \(page)." }
+        if !isLocal && key.isEmpty { return "Add your \(called) key in Settings > \(page)." }
+        if !speaking && model.isEmpty { return "Choose a \(called) model in Settings > Assistant." }
         return nil
     }
     static func picked(_ choice: String) -> Service? { answers.first { "service:" + $0.id == choice } }
+    /// Who transcribes right now, and why.
+    static var nowTranscribing: (who: String, why: String) {
+        let here = "Your voice never leaves this Mac."
+        guard let picked = transcribers.first(where: { $0.id == Pref.text("speech") }) else { return ("Apple, on this Mac", here) }
+        if let problem = picked.problem(speaking: true) { return ("Apple, on this Mac", problem + " Until then, Apple transcribes.") }
+        if picked == mac { return (Whisper.model.title + ", on this Mac", here + " You see Apple's words while you speak, then \(Whisper.model.title)'s take their place.") }
+        return (picked.called, picked.isLocal ? here : "Each recording is sent to \(picked.called) when you finish speaking.")
+    }
     /// The service that transcribes, or nil for Apple's transcriber.
     static var transcriber: Service? { transcribers.first { $0.id == Pref.text("speech") && $0.problem(speaking: true) == nil } }
 
@@ -100,10 +109,6 @@ struct Service: Identifiable, Equatable {
 
     // MARK: Requests
 
-    /// Never follows a redirect, so a key, picture or recording can't be passed on to another address.
-    private final class StayPut: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
-    }
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 90; config.httpCookieStorage = nil; config.urlCache = nil
@@ -121,13 +126,13 @@ struct Service: Identifiable, Equatable {
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let said = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["error"] as? String ?? json?["message"] as? String ?? ""
         let why = switch status {
-            case 401, 403: "\(called) didn't accept the key. Check it in Settings > Models."
+            case 401, 403: "\(called) didn't accept the key. Check it in Settings > Assistant."
             case 402: "Your \(called) account has no credit left."
             case 429: "\(called) says you have reached a limit. Try again later, or check your account."
             case 300..<400: "\(called) tried to send Wilma to another address, so nothing more was sent."
             default: "\(called) could not answer (error \(status))."
         }
-        let hint = picture && (status == 400 || status == 404 || status == 422) ? " If this model can't see pictures, turn that off in Settings > Models." : ""
+        let hint = picture && (status == 400 || status == 404 || status == 422) ? " If this model can't see pictures, turn that off in Settings > Assistant." : ""
         // Some services repeat part of the key in their message.
         return Failure(errorDescription: why + hint + (said.isEmpty || status == 401 || status == 403 ? "" : "\n" + Secrets.redact(String(said.prefix(300))).text))
     }
@@ -169,7 +174,7 @@ struct Service: Identifiable, Equatable {
                 throw failure(status, said, picture: image != nil)
             }
             var got = false
-            for try await line in bytes.lines where line.hasPrefix("data:") {
+            for try await line in lines(bytes) where line.hasPrefix("data:") {
                 let part = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
                 if part == "[DONE]" { break }
                 guard let event = (try? JSONSerialization.jsonObject(with: Data(part.utf8))) as? [String: Any] else { continue }
@@ -187,18 +192,16 @@ struct Service: Identifiable, Equatable {
         let text = try await transcribe(sound)
         // Counted in groups of three letters, which works in languages without spaces too.
         func variety(_ text: String) -> Int { let c = Array(text.lowercased()); return c.count < 3 ? 0 : Set((0...c.count - 3).map { String(c[$0..<$0 + 3]) }).count }
-        if text.isEmpty || (heard.count > 100 && (text.count * 3 < heard.count || variety(text) * 2 < variety(heard))) {
-            throw Failure(errorDescription: (self == Service.mac ? "Whisper" : called) + " missed some of that.")
+        if text.isEmpty || (heard.count > 100 && (text.count * 3 < heard.count * 2 || variety(text) * 2 < variety(heard))) {
+            throw Failure(errorDescription: (self == Service.mac ? Whisper.model.title : called) + " missed some of that.")
         }
         return text
     }
 
     /// Turns a recording into text.
     private func transcribe(_ sound: Data) async throws -> String {
-        let chosen = Pref.text("language"), locale = chosen.isEmpty ? Locale.current : Locale(identifier: chosen)
-        let language = locale.language.languageCode?.identifier
-        let names = Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } }
-        if self == Service.mac { return try await Whisper.transcribe(sound, language: language, names: names.joined(separator: ", ")) }
+        if self == Service.mac { return try await Whisper.transcribe(sound) }
+        let language = Voice.spoken, names = Voice.hints
         // The limit OpenAI and Groq set, which is about 13 minutes.
         guard sound.count < 25_000_000 else { throw Failure(errorDescription: "That was too long for \(called).") }
         var request = try request("audio/transcriptions"), body = Data()
