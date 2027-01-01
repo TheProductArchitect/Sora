@@ -19,27 +19,47 @@ struct Failure: LocalizedError { let errorDescription: String? }
 /// A Claude Code process started ahead of time, so a request doesn't wait for it to launch.
 /// It has no tools, plug-ins or connectors: text on screen cannot make it do anything.
 final class ClaudeProcess {
-    let process = Process(), input = Pipe(), output = Pipe(), alias: String
+    let process: Child, alias: String
     init(_ alias: String) throws {
         self.alias = alias
-        process.executableURL = URL(fileURLWithPath: claudePath)
-        process.arguments = ["-p", "--model", alias, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+        process = try Child(claudePath, ["-p", "--model", alias, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
             "--disable-slash-commands", "--no-session-persistence", "--system-prompt", systemPrompt,
-            "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"]
-        process.currentDirectoryURL = FileManager.default.temporaryDirectory
-        process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
-        try process.run()
+            "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
     }
+}
+
+/// The lines a model sends, as they come. Stops if it sends absurdly much, so a broken or hostile server can't fill the memory.
+func lines<S: AsyncSequence & Sendable>(_ bytes: S, limit: Int = 20_000_000) -> AsyncThrowingStream<String, Error> where S.Element == UInt8 {
+    AsyncThrowingStream { stream in
+        let work = Task {
+            do {
+                var line: [UInt8] = [], total = 0
+                for try await byte in bytes {
+                    total += 1
+                    if total > limit { throw Failure(errorDescription: "The model sent far too much, so Wilma stopped listening to it.") }
+                    if byte == 10 { stream.yield(String(decoding: line, as: UTF8.self)); line.removeAll(keepingCapacity: true) } else if byte != 13 { line.append(byte) }
+                }
+                if !line.isEmpty { stream.yield(String(decoding: line, as: UTF8.self)) }
+                stream.finish()
+            } catch { stream.finish(throwing: error) }
+        }
+        stream.onTermination = { _ in work.cancel() }
+    }
+}
+
+/// Never follows a redirect, so a key, picture or recording can't be passed on to another address.
+final class StayPut: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
 }
 
 @MainActor final class Claude {
     private var spare: ClaudeProcess?
 
-    func stop() { spare?.process.terminate(); spare = nil }
+    func stop() { spare?.process.stop(); spare = nil }
 
     func prepare(_ alias: String) {
         if let spare, spare.process.isRunning, spare.alias == alias { return }
-        spare?.process.terminate()
+        spare?.process.stop()
         spare = try? ClaudeProcess(alias)
     }
 
@@ -47,18 +67,18 @@ final class ClaudeProcess {
         prepare(alias)
         guard let run = spare else { throw Failure(errorDescription: "Claude Code could not start") }
         spare = nil
-        defer { if run.process.isRunning { run.process.terminate() }; prepare(alias) }
+        defer { if run.process.isRunning { run.process.stop() }; prepare(alias) }
         let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": [
             ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": image.base64EncodedString()]],
             ["type": "text", "text": prompt]]]]
-        var data = try JSONSerialization.data(withJSONObject: message); data.append(10)
-        try run.input.fileHandleForWriting.write(contentsOf: data)
-        try run.input.fileHandleForWriting.close()
-        let timeout = Task { try await Task.sleep(for: .seconds(90)); run.process.terminate() }
+        let data = try JSONSerialization.data(withJSONObject: message) + [10]
+        // In the background, so a Claude that isn't reading can't freeze Wilma.
+        Task.detached { [input = run.process.input] in try? input.write(contentsOf: data); try? input.close() }
+        let timeout = Task { try await Task.sleep(for: .seconds(90)); run.process.stop() }
         defer { timeout.cancel() }
         var got = false
         try await withTaskCancellationHandler {
-            for try await line in run.output.fileHandleForReading.bytes.lines {
+            for try await line in lines(run.process.output.bytes) {
                 guard let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
                 if event["type"] as? String == "stream_event", let inner = event["event"] as? [String: Any],
                    let delta = inner["delta"] as? [String: Any], let text = delta["text"] as? String {
@@ -69,7 +89,7 @@ final class ClaudeProcess {
                     break
                 }
             }
-        } onCancel: { run.process.terminate() }
+        } onCancel: { run.process.stop() }
         try Task.checkCancellation()
         if !got { throw Failure(errorDescription: "Claude did not answer") }
     }
@@ -85,7 +105,7 @@ enum Ollama {
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]; config.timeoutIntervalForRequest = 300
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: StayPut(), delegateQueue: nil)
     }()
 
     static func post(_ path: String, _ body: [String: Any]) throws -> URLRequest {
@@ -146,11 +166,26 @@ enum Ollama {
         }
         let request = try post("api/chat", ["model": model, "messages": messages, "stream": true, "think": false,
                                             "keep_alive": "15m", "options": ["num_ctx": 16384]])
-        let (bytes, response) = try await session.bytes(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(errorDescription: "The local model did not answer. Is Ollama running?") }
-        for try await line in bytes.lines {
-            let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
-            if let message = event?["message"] as? [String: Any], let text = message["content"] as? String, !text.isEmpty { await onText(text) }
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            let fine = (response as? HTTPURLResponse)?.statusCode == 200
+            var got = false
+            for try await line in lines(bytes) {
+                let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+                if let error = event?["error"] as? String { throw problem(error, model) }
+                if fine, let message = event?["message"] as? [String: Any], let text = message["content"] as? String, !text.isEmpty { got = true; await onText(text) }
+            }
+            try Task.checkCancellation()
+            if !got { throw Failure(errorDescription: fine ? "\(model) sent an empty answer. Please try again." : "The local model did not answer.") }
+        } catch let error as URLError where error.code != .cancelled {
+            throw Failure(errorDescription: error.code == .timedOut ? "\(model) took too long to answer." : error.code == .cannotConnectToHost ? "Ollama isn't running. Open it and try again." : "Ollama stopped in the middle of answering. It may have run out of memory.")
         }
+    }
+
+    /// Ollama's own reason, with something you can do about it.
+    private static func problem(_ said: String, _ model: String) -> Failure {
+        if said.range(of: "memory", options: .caseInsensitive) != nil { return Failure(errorDescription: "There isn't enough free memory for \(model). Close some apps, or choose a smaller model in Settings > Assistant.") }
+        if said.contains("not found") { return Failure(errorDescription: "\(model) is no longer in Ollama. Choose another in Settings > Assistant.") }
+        return Failure(errorDescription: "Ollama could not answer: " + Secrets.redact(String(said.prefix(300))).text)
     }
 }

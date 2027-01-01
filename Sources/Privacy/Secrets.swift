@@ -87,6 +87,22 @@ enum Secrets {
     }
 }
 
+enum Plain {
+    /// Takes out characters you can't see: terminal codes, text that displays backwards, and hidden "tag" letters. None belong in what Wilma types for you.
+    static func text(_ raw: String) -> String {
+        var out = String.UnicodeScalarView()
+        for c in raw.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
+            switch c.value {
+            case 0x0A, 0x09: out.append(c)
+            case 0x0D, 0x85, 0x2028, 0x2029: out.append("\n")
+            case 0..<0x20, 0x7F..<0xA0, 0x202A...0x202E, 0x2060...0x2069, 0x200B, 0xFEFF, 0xE0000...0xE007F: continue
+            default: out.append(c)
+            }
+        }
+        return String(out)
+    }
+}
+
 enum Speech_ {
     /// Removes "um", "uh", "mm" and the like, leaving real words (and "5 mm") alone.
     static func clean(_ text: String) -> String {

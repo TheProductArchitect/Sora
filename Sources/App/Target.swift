@@ -52,7 +52,9 @@ struct Target {
     var runsCommands: Bool {
         let ids = ["com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "net.kovidgoyal.kitty", "com.mitchellh.ghostty",
                    "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "com.microsoft.vscode",
-                   "antigravity", "cursor", "com.todesktop.230313mzl4w4u92", "com.apple.dt.xcode", "com.google.android.studio"]
+                   "antigravity", "cursor", "com.todesktop.230313mzl4w4u92", "com.apple.dt.xcode", "com.google.android.studio",
+                   "com.jetbrains", "dev.zed", "windsurf", "codeium", "vscodium", "trae", "tabby", "termius", "org.contourterminal", "com.raphaelamorim.rio", "dev.commandline.wave",
+                   "com.apple.scripteditor", "com.apple.automator", "com.runningwithcrayons.alfred", "com.raycast", "com.apple.spotlight"]
         return ids.contains { app.lowercased().contains($0) }
     }
 }

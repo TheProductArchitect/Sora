@@ -24,9 +24,18 @@ struct Correction: Codable, Identifiable, Equatable {
         #endif
     }
     private init() {
-        all = (try? Data(contentsOf: Self.file)).flatMap(History.open).flatMap { try? JSONDecoder().decode([Correction].self, from: $0) } ?? []
+        all = []; load()
+    }
+    private var unread = false      // there are corrections, but the Keychain is locked or the file is damaged
+    private func load() {
+        guard let sealed = try? Data(contentsOf: Self.file) else { unread = FileManager.default.fileExists(atPath: Self.file.path); return }
+        if let found = History.open(sealed).flatMap({ try? JSONDecoder().decode([Correction].self, from: $0) }) { all = found + all; unread = false } else { unread = true }
     }
     private func save() {
+        // Never write over corrections that couldn't be read. Keep a damaged file aside instead.
+        if unread { load() }
+        if unread && History.ready { try? FileManager.default.moveItem(at: Self.file, to: Self.file.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))")); unread = false }
+        if unread { return }
         if all.isEmpty { try? FileManager.default.removeItem(at: Self.file); return }
         guard let data = try? JSONEncoder().encode(all), let sealed = History.seal(data) else { return }
         try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

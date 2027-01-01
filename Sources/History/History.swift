@@ -12,7 +12,12 @@ struct Record: Codable, Identifiable {
 }
 
 enum History {
-    static let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wilma/History")
+    static let local: URL = {
+        #if TESTHOOKS
+        if let path = ProcessInfo.processInfo.environment["TEST_HISTORY"] { return URL(fileURLWithPath: path + "-fallback") }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wilma/History")
+    }()
 
     /// The chosen folder (for example on an external drive), or nil if it isn't available right now.
     static var chosen: URL? {
@@ -45,6 +50,8 @@ enum History {
         #endif
     }
 
+    /// Whether the Keychain gives Wilma its key at the moment.
+    static var ready: Bool { key() != nil }
     static func seal(_ data: Data) -> Data? { key().flatMap { try? AES.GCM.seal(data, using: $0).combined } }
     static func open(_ data: Data) -> Data? { key().flatMap { key in (try? AES.GCM.SealedBox(combined: data)).flatMap { try? AES.GCM.open($0, using: key) } } }
 
@@ -57,8 +64,13 @@ enum History {
         guard let data = try? JSONEncoder().encode(safe), let sealed = try? AES.GCM.seal(data, using: key).combined else { return }
         let line = Data((sealed.base64EncodedString() + "\n").utf8)
         let month = safe.date.formatted(.iso8601.year().month()) + ".wilma"
-        for folder in [chosen, local].compactMap({ $0 }) where append(line, to: folder.appendingPathComponent(month)) { return }
+        // In the background: an external drive can take seconds to wake up, or never answer.
+        writing.async { for folder in [chosen, local].compactMap({ $0 }) where append(line, to: folder.appendingPathComponent(month)) { return } }
     }
+    private static let writing = DispatchQueue(label: "wilma.history")
+    #if TESTHOOKS
+    static func settle() { writing.sync {} }
+    #endif
 
     private static func append(_ line: Data, to file: URL) -> Bool {
         let manager = FileManager.default
@@ -66,7 +78,9 @@ enum History {
         if !manager.fileExists(atPath: file.path) { manager.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
         guard let handle = try? FileHandle(forWritingTo: file) else { return false }
         defer { try? handle.close() }
-        do { try handle.seekToEnd(); try handle.write(contentsOf: line); return true } catch { return false }
+        guard let end = try? handle.seekToEnd() else { return false }
+        // If the disk fills up halfway, take the half line back, or it would spoil the next one too.
+        do { try handle.write(contentsOf: line); return true } catch { try? handle.truncate(atOffset: end); return false }
     }
 
     private static var files: [URL] {

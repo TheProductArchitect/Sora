@@ -60,6 +60,10 @@ and passes review appears in the menu as "Fix Ready to Review"; nothing is insta
 Each kind of problem is sent at most once a day, three a day in all. Turn it off in Settings > Privacy.
 Reports, patches and logs are in `~/Library/Application Support/Wilma/Repair/incidents`. They never hold audio, screenshots or your words.
 
+## Microphones
+Wilma uses whichever microphone your Mac uses, and follows along when that changes, even while you talk. To always use a particular one,
+choose it under Microphone in the menu or in Settings > Transcription. If it isn't connected, Wilma uses the Mac's until it is back.
+
 ## Build it yourself
     ./install.sh
 

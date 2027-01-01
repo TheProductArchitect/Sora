@@ -237,6 +237,29 @@ private struct ModelFields: View {
     }
 }
 
+/// Which microphone to use. Kept up to date as they come and go.
+private struct MicrophoneSection: View {
+    @AppStorage("microphone", store: Pref.store) private var chosen = ""
+    @AppStorage("microphoneName", store: Pref.store) private var name = ""
+    @State private var connected = Microphone.connected
+    @State private var standard = Microphone.standard
+
+    var body: some View {
+        Section {
+            Picker("Microphone", selection: Binding { chosen } set: { id in Microphone.choose(connected.first { $0.id == id }) }) {
+                Text("Same as this Mac" + (standard.map { " (\($0.name))" } ?? "")).tag("")
+                ForEach(connected) { Text($0.name).tag($0.id) }
+                if missing { Text(name + " (not connected)").tag(chosen) }
+            }
+            if connected.isEmpty { Text("No microphone is connected.").font(.callout).foregroundStyle(.red) }
+            else if missing { Text("\(name) isn't connected, so Wilma is using \(standard?.name ?? "another microphone").").font(.callout).foregroundStyle(.secondary) }
+        } footer: { Text("If you connect or disconnect one while you talk, Wilma switches and carries on.") }
+        .onReceive(NotificationCenter.default.publisher(for: Microphone.changed).receive(on: RunLoop.main)) { _ in connected = Microphone.connected; standard = Microphone.standard }
+        .onAppear { Microphone.watch(); connected = Microphone.connected; standard = Microphone.standard }
+    }
+    private var missing: Bool { !chosen.isEmpty && !connected.contains { $0.id == chosen } }
+}
+
 struct TranscriptionSettings: View {
     var getLanguage: () async -> String?
     @AppStorage("language", store: Pref.store) private var language = ""
@@ -273,6 +296,7 @@ struct TranscriptionSettings: View {
                     if service == Service.mac { ModelFields { refresh += 1 } } else { ServiceFields(service: service, speaking: true) { refresh += 1 }.id(service.id) }
                 }
             } header: { Text("Turns your voice into text") } footer: { Text(note) }
+            MicrophoneSection()
             CompareSection(speech: $speech)
             Section {
                 Picker("I speak", selection: $language) {

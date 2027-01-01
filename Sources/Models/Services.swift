@@ -109,10 +109,6 @@ struct Service: Identifiable, Equatable {
 
     // MARK: Requests
 
-    /// Never follows a redirect, so a key, picture or recording can't be passed on to another address.
-    private final class StayPut: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
-    }
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 90; config.httpCookieStorage = nil; config.urlCache = nil
@@ -178,7 +174,7 @@ struct Service: Identifiable, Equatable {
                 throw failure(status, said, picture: image != nil)
             }
             var got = false
-            for try await line in bytes.lines where line.hasPrefix("data:") {
+            for try await line in lines(bytes) where line.hasPrefix("data:") {
                 let part = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
                 if part == "[DONE]" { break }
                 guard let event = (try? JSONSerialization.jsonObject(with: Data(part.utf8))) as? [String: Any] else { continue }

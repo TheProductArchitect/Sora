@@ -20,7 +20,10 @@ enum Whisper {
         var address: URL { URL(string: "https://huggingface.co/\(source)/resolve/main/\(id)")! }
         /// Homebrew's copy, on either kind of Mac.
         var program: String? {
-            ["/opt/homebrew/bin/", "/usr/local/bin/"].map { $0 + (isParakeet ? "parakeet-cli" : "whisper-cli") }.first { FileManager.default.isExecutableFile(atPath: $0) }
+            #if TESTHOOKS
+            if let path = ProcessInfo.processInfo.environment["TEST_TRANSCRIBER"] { return path }
+            #endif
+            return ["/opt/homebrew/bin/", "/usr/local/bin/"].map { $0 + (isParakeet ? "parakeet-cli" : "whisper-cli") }.first { FileManager.default.isExecutableFile(atPath: $0) }
         }
         func knows(_ language: String?) -> Bool { !isParakeet || language.map(Whisper.european.contains) ?? true }
         /// Why it can't be used yet, or nil if it can.
@@ -48,33 +51,21 @@ enum Whisper {
         guard let program = model.program, model.problem == nil else { throw Failure(errorDescription: model.problem) }
         let learned = await MainActor.run { Pref.flag("learn") ? Learn.shared.words.suffix(50) : [] }
         let names = (Voice.hints + learned).joined(separator: ", ")
-        let process = Process(), input = Pipe(), output = Pipe()
-        process.executableURL = URL(fileURLWithPath: program)
-        process.arguments = ["-m", model.file.path, "-f", "-", "-np"]
+        var arguments = ["-m", model.file.path, "-f", "-", "-np"]
         // Parakeet works out the language itself and takes no spelling hints.
-        if !model.isParakeet { process.arguments! += ["-otxt", "-l", Voice.spoken ?? "auto"] + (names.isEmpty ? [] : ["--prompt", names]) }
-        process.currentDirectoryURL = FileManager.default.temporaryDirectory
-        process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
-        // If it stops early, writing to it should fail, not take Wilma down.
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try process.run()
-        let limit = Task { try await Task.sleep(for: .seconds(120)); process.terminate() }
-        defer { limit.cancel() }
-        let said = await withTaskCancellationHandler {
-            await Task.detached {
-                try? input.fileHandleForWriting.write(contentsOf: sound)
-                try? input.fileHandleForWriting.close()
-                let said = (try? output.fileHandleForReading.readToEnd()) ?? Data()
-                process.waitUntilExit()
-                return said
-            }.value
-        } onCancel: { process.terminate() }
+        if !model.isParakeet { arguments += ["-otxt", "-l", Voice.spoken ?? "auto"] + (names.isEmpty ? [] : ["--prompt", names]) }
+        // It can read its model and nothing else of yours, write nothing, and reach no network, so what you say really does stay here.
+        let child = try Child(program, arguments, offline: [model.file.path])
+        // Far longer than it needs, even on a slow Mac, without leaving you waiting for one that hangs.
+        let (code, said, late) = await child.answer(to: sound, within: 30 + Double(sound.count) / 32_000)
         try Task.checkCancellation()
+        if late { throw Failure(errorDescription: "\(model.title) took too long.") }
+        if code == 128 + SIGKILL { throw Failure(errorDescription: "macOS stopped \(model.title), probably because memory ran out.") }
         // Whisper's times are taken off here: told to leave them out (-nt), it skips parts of anything longer than 30 seconds.
         let plain = String(decoding: said, as: UTF8.self).replacingOccurrences(of: #"(?m)^\[[\d:.]+ --> [\d:.]+\]"#, with: "", options: .regularExpression)
         let text = Service.oneLine(plain)
         // Parakeet says all went well even when it didn't, but then it prints nothing.
-        guard process.terminationStatus == 0, !text.isEmpty else { throw Failure(errorDescription: "\(model.title) could not transcribe that.") }
+        guard code == 0, !text.isEmpty else { throw Failure(errorDescription: "\(model.title) could not transcribe that.") }
         return text
     }
 
@@ -88,6 +79,9 @@ enum Whisper {
 
     /// Fetches a model and keeps it only if it is exactly the file expected.
     static func download(_ model: Model, onProgress: @escaping @MainActor (Double) -> Void) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        if let free, free < (model.megabytes + 1_000) * 1_000_000 { throw Failure(errorDescription: "Not enough free space. \(model.title) needs \(model.megabytes) MB and some room to spare.") }
         let (stream, found) = AsyncStream<Progress>.makeStream()
         let bar = Task { @MainActor in
             for await progress in stream {
@@ -99,9 +93,13 @@ enum Whisper {
         defer { try? FileManager.default.removeItem(at: file) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(errorDescription: "Hugging Face did not send the model.") }
         guard try await Task.detached(operation: { try fingerprint(file) }).value == model.sha else { throw Failure(errorDescription: "The download was damaged. Please try again.") }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: model.file)
-        try FileManager.default.moveItem(at: file, to: model.file)
+        // Put in place in one step, so a full disk can't leave half a model behind.
+        let part = folder.appendingPathComponent(model.id + ".part")
+        try? FileManager.default.removeItem(at: part)
+        do {
+            try FileManager.default.moveItem(at: file, to: part)
+            guard rename(part.path, model.file.path) == 0 else { throw Failure(errorDescription: "The model could not be saved.") }
+        } catch { try? FileManager.default.removeItem(at: part); throw error }
     }
 
     static func fingerprint(_ file: URL) throws -> String {
