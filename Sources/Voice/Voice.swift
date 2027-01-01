@@ -62,6 +62,9 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
 
 @MainActor final class Voice {
     private(set) var downloading = false
+    private let keeps: Bool
+    /// Keeps the recording even if Apple is transcribing, to compare others with it.
+    init(keeps: Bool = false) { self.keeps = keeps }
     private let engine = AVAudioEngine()
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
@@ -69,6 +72,14 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
     private var heard = Heard(), tape: Tape?
     /// The last recording, if a service is going to transcribe it.
     var recording: Data? { tape?.wav }
+
+    /// The language you speak, such as "en".
+    nonisolated static var spoken: String? {
+        let chosen = Pref.text("language")
+        return (chosen.isEmpty ? Locale.current : Locale(identifier: chosen)).language.languageCode?.identifier
+    }
+    /// Your names and words, as spelling hints.
+    nonisolated static var hints: [String] { Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } } }
 
     private func transcriber() async throws -> Ear {
         guard let ear = await Ear.find() else { throw Failure(errorDescription: "Apple speech recognition is not available") }
@@ -115,7 +126,7 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
         }
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         input = continuation; self.analyzer = analyzer; heard = Heard()
-        tape = Service.transcriber == nil ? nil : Tape()
+        tape = keeps || Service.transcriber != nil ? Tape() : nil
         switch ear {
         case .newer(let m): results = collect(m.results, { ($0.text, $0.isFinal) }, onText)
         case .dictation(let m): results = collect(m.results, { ($0.text, $0.isFinal) }, onText)
@@ -201,14 +212,15 @@ struct Stuck: LocalizedError { let errorDescription: String? = "Transcription go
 
     #if TESTHOOKS
     /// Test builds only: transcribe an audio file through the same pipeline.
-    func transcribe(file url: URL) async throws -> String {
+    func transcribe(file url: URL) async throws -> String { try await feed(file: url); return try await finish() }
+
+    func feed(file url: URL) async throws {
         let format = try await begin { _ in }
         let file = try AVAudioFile(forReading: url)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-              let converter = AVAudioConverter(from: file.processingFormat, to: format) else { return "" }
+              let converter = AVAudioConverter(from: file.processingFormat, to: format) else { return }
         try file.read(into: buffer)
         if let out = Voice.convert(buffer, converter, format) { tape?.add(out); input?.yield(AnalyzerInput(buffer: out)); heard.mark() }
-        return try await finish()
     }
 
     /// Test builds only: feed a file at speaking speed and report when the first words appear.

@@ -1,18 +1,37 @@
-// Whisper on this Mac, through whisper.cpp. It runs once per recording: the sound is piped in, never saved, and nothing stays running.
+// Whisper and NVIDIA's Parakeet on this Mac, both through whisper.cpp. It runs once per recording: the sound is piped in, never saved, and nothing stays running.
 import CryptoKit
 import Foundation
 
 enum Whisper {
     struct Model: Identifiable {
         let id, title, detail, sha: String, megabytes: Int
+        static let parakeet = Model(id: "ggml-parakeet-tdt-0.6b-v3-q8_0.bin", title: "Parakeet", detail: "By NVIDIA. Knows English and 24 other European languages.",
+                                    sha: "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e", megabytes: 669)
         static let all = [
-            Model(id: "ggml-base.bin", title: "Small", detail: "Quickest.", sha: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", megabytes: 148),
-            Model(id: "ggml-small.bin", title: "Medium", detail: "Fewer mistakes, especially outside English.", sha: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", megabytes: 488),
-            Model(id: "ggml-large-v3-turbo-q5_0.bin", title: "Large", detail: "The most accurate of the three.", sha: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", megabytes: 574),
+            parakeet,
+            Model(id: "ggml-base.bin", title: "Whisper Small", detail: "The smallest download.", sha: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", megabytes: 148),
+            Model(id: "ggml-small.bin", title: "Whisper Medium", detail: "Fewer mistakes than Small, especially outside English.", sha: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", megabytes: 488),
+            Model(id: "ggml-large-v3-turbo-q5_0.bin", title: "Whisper Large", detail: "The most accurate Whisper here, in any language listed above.", sha: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", megabytes: 574),
         ]
         var file: URL { Whisper.folder.appendingPathComponent(id) }
         var here: Bool { FileManager.default.fileExists(atPath: file.path) }
+        var isParakeet: Bool { id == Model.parakeet.id }
+        private var source: String { isParakeet ? "ggml-org/parakeet-GGUF" : "ggerganov/whisper.cpp" }
+        var address: URL { URL(string: "https://huggingface.co/\(source)/resolve/main/\(id)")! }
+        /// Homebrew's copy, on either kind of Mac.
+        var program: String? {
+            ["/opt/homebrew/bin/", "/usr/local/bin/"].map { $0 + (isParakeet ? "parakeet-cli" : "whisper-cli") }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        }
+        func knows(_ language: String?) -> Bool { !isParakeet || language.map(Whisper.european.contains) ?? true }
+        /// Why it can't be used yet, or nil if it can.
+        var problem: String? {
+            if program == nil { return "Install whisper.cpp first. See Settings > Voice." }
+            if !here { return "Download \(title) in Settings > Voice." }
+            if !knows(Voice.spoken) { return "\(title) doesn't know the language you chose. Pick a Whisper model in Settings > Voice." }
+            return nil
+        }
     }
+    private static let european: Set = ["en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk"]
 
     static var folder: URL {
         #if TESTHOOKS
@@ -20,21 +39,19 @@ enum Whisper {
         #endif
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wilma/Whisper")
     }
-    /// Homebrew's copy, on either kind of Mac.
-    static var program: String? { ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].first { FileManager.default.isExecutableFile(atPath: $0) } }
-    static var model: Model { Model.all.first { $0.id == Pref.text("whisperModel") } ?? Model.all[0] }
+    /// The best first try for the language you speak.
+    static var suggested: Model { Model.parakeet.knows(Voice.spoken) ? .parakeet : Model.all.last! }
+    /// The one you picked. Until then, one that is already here, or the suggestion.
+    static var model: Model { Model.all.first { $0.id == Pref.text("whisperModel") } ?? Model.all.first { $0.here && $0.knows(Voice.spoken) } ?? suggested }
 
-    static var problem: String? {
-        if program == nil { return "Install whisper.cpp first. See Settings > Voice." }
-        if !model.here { return "Download a Whisper model in Settings > Voice." }
-        return nil
-    }
-
-    static func transcribe(_ sound: Data, language: String?, names: String) async throws -> String {
-        guard let program, model.here else { throw Failure(errorDescription: problem) }
+    static func transcribe(_ sound: Data, with model: Model = Whisper.model) async throws -> String {
+        guard let program = model.program, model.problem == nil else { throw Failure(errorDescription: model.problem) }
+        let names = Voice.hints.joined(separator: ", ")
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: program)
-        process.arguments = ["-m", model.file.path, "-f", "-", "-otxt", "-nt", "-np", "-l", language ?? "auto"] + (names.isEmpty ? [] : ["--prompt", names])
+        process.arguments = ["-m", model.file.path, "-f", "-", "-np"]
+        // Parakeet works out the language itself and takes no spelling hints.
+        if !model.isParakeet { process.arguments! += ["-otxt", "-nt", "-l", Voice.spoken ?? "auto"] + (names.isEmpty ? [] : ["--prompt", names]) }
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         // If it stops early, writing to it should fail, not take Wilma down.
@@ -52,8 +69,10 @@ enum Whisper {
             }.value
         } onCancel: { process.terminate() }
         try Task.checkCancellation()
-        guard process.terminationStatus == 0 else { throw Failure(errorDescription: "Whisper could not transcribe that.") }
-        return Service.oneLine(String(decoding: said, as: UTF8.self))
+        let text = Service.oneLine(String(decoding: said, as: UTF8.self))
+        // Parakeet says all went well even when it didn't, but then it prints nothing.
+        guard process.terminationStatus == 0, !text.isEmpty else { throw Failure(errorDescription: "\(model.title) could not transcribe that.") }
+        return text
     }
 
     // MARK: Downloading a model
@@ -66,7 +85,6 @@ enum Whisper {
 
     /// Fetches a model and keeps it only if it is exactly the file expected.
     static func download(_ model: Model, onProgress: @escaping @MainActor (Double) -> Void) async throws {
-        let source = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + model.id)!
         let (stream, found) = AsyncStream<Progress>.makeStream()
         let bar = Task { @MainActor in
             for await progress in stream {
@@ -74,7 +92,7 @@ enum Whisper {
             }
         }
         defer { bar.cancel(); found.finish() }
-        let (file, response) = try await URLSession(configuration: .ephemeral).download(from: source, delegate: Watch { found.yield($0) })
+        let (file, response) = try await URLSession(configuration: .ephemeral).download(from: model.address, delegate: Watch { found.yield($0) })
         defer { try? FileManager.default.removeItem(at: file) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(errorDescription: "Hugging Face did not send the model.") }
         guard try await Task.detached(operation: { try fingerprint(file) }).value == model.sha else { throw Failure(errorDescription: "The download was damaged. Please try again.") }

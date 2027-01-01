@@ -99,15 +99,18 @@ struct ModelSettings: View {
     }
 }
 
-/// Getting whisper.cpp and one of its models.
+/// Getting whisper.cpp and a model for it.
 private struct WhisperFields: View {
-    @AppStorage("whisperModel", store: Pref.store) private var chosen = "ggml-base.bin"
-    @State private var installed = Whisper.program != nil
+    @AppStorage("whisperModel", store: Pref.store) private var chosen = ""
+    @AppStorage("language", store: Pref.store) private var language = ""
+    @State private var installed = Whisper.model.program != nil
     @State private var here = false
     @State private var progress: Double?
     @State private var status = ""
     @State private var download: Task<Void, Never>?
-    private let command = "brew install whisper-cpp"
+    /// An older whisper.cpp has Whisper but not Parakeet.
+    private var command: String { Whisper.Model.all.contains { $0.program != nil } ? "brew upgrade whisper-cpp" : "brew install whisper-cpp" }
+    private func name(_ model: Whisper.Model) -> String { "\(model.title) \u{00B7} \(model.megabytes) MB" + (model.id == Whisper.suggested.id ? " \u{00B7} try this first" : "") }
 
     var body: some View {
         if !installed {
@@ -116,9 +119,9 @@ private struct WhisperFields: View {
                 Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string) }
             }
             // Notices it being installed while this is showing.
-            .task { while !installed && !Task.isCancelled { try? await Task.sleep(for: .seconds(2)); installed = Whisper.program != nil } }
+            .task { while !installed && !Task.isCancelled { try? await Task.sleep(for: .seconds(2)); installed = Whisper.model.program != nil } }
         }
-        Picker("Whisper model", selection: $chosen) { ForEach(Whisper.Model.all) { Text("\($0.title) \u{00B7} \($0.megabytes) MB").tag($0.id) } }
+        Picker("Transcription model", selection: Binding { Whisper.model.id } set: { chosen = $0 }) { ForEach(Whisper.Model.all) { Text(name($0)).tag($0.id) } }
             .disabled(progress != nil)
         LabeledContent(Whisper.model.detail) {
             if let progress {
@@ -126,12 +129,13 @@ private struct WhisperFields: View {
                 Button("Stop") { download?.cancel() }
             } else if here {
                 Text("Ready").foregroundStyle(.secondary)
-                Button("Remove") { try? FileManager.default.removeItem(at: Whisper.model.file); here = false }
+                Button("Remove") { try? FileManager.default.removeItem(at: Whisper.model.file); here = Whisper.model.here }
             } else {
                 Button("Download", action: get)
             }
         }
-        .task(id: chosen) { here = Whisper.model.here; status = "" }
+        .task(id: chosen + "|" + language) { here = Whisper.model.here; installed = Whisper.model.program != nil; status = "" }
+        if !Whisper.model.knows(Voice.spoken) { Text("\(Whisper.model.title) doesn't know the language you chose above. Until you pick a Whisper model, you get Apple's words.").font(.callout).foregroundStyle(.red) }
         if !status.isEmpty { Text(status).font(.callout).foregroundStyle(.red) }
     }
 
@@ -142,6 +146,8 @@ private struct WhisperFields: View {
             do { try await Whisper.download(model) { if progress != nil { progress = $0 } } }
             catch { if !Task.isCancelled { status = error.localizedDescription } }
             progress = nil; here = Whisper.model.here
+            // Keeps the one you waited for, even if you never touched the list.
+            if here && chosen.isEmpty { chosen = model.id }
         }
     }
 }
@@ -174,6 +180,7 @@ struct VoiceSettings: View {
                     if service == Service.mac { WhisperFields() } else { ServiceFields(service: service, speaking: true).id(service.id) }
                 }
             } footer: { Text(note) }
+            CompareSection(speech: $speech)
         }
         .formStyle(.grouped)
         .task { languages = await Voice.languages() }
@@ -187,7 +194,7 @@ struct VoiceSettings: View {
         guard let service else { return "Your voice never leaves this Mac." }
         let after = " You still see Apple's words while you speak, and get those if it can't be reached. The names in You are sent as spelling hints."
         if service == Service.mac {
-            return "Your voice never leaves this Mac. You see Apple's words while you speak, then Whisper's take their place."
+            return "Your voice never leaves this Mac. You see Apple's words while you speak, then this model's take their place."
         }
         if service == Service.whisper {
             return "For Whisper and other open models you run yourself. It works with any server that has OpenAI's audio/transcriptions address, such as whisper.cpp started with --inference-path /v1/audio/transcriptions." + after

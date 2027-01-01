@@ -18,8 +18,8 @@ struct Service: Identifiable, Equatable {
     ]
     /// A Whisper server you run yourself. Apart from the others because it only transcribes.
     static let whisper = Service(id: "whisper", name: "Your own server", home: "http://127.0.0.1:8080/v1", speech: "whisper-1")
-    /// Whisper run by Wilma itself. See Whisper.swift.
-    static let mac = Service(id: "whisper-mac", name: "Whisper, on this Mac", speech: "whisper")
+    /// Whisper or Parakeet, run by Wilma itself. See Whisper.swift.
+    static let mac = Service(id: "whisper-mac", name: "Parakeet or Whisper, on this Mac", speech: "whisper")
     static var transcribers: [Service] { [mac] + answers.filter { !$0.speech.isEmpty } + [whisper] }
 
     // MARK: What you chose
@@ -48,7 +48,7 @@ struct Service: Identifiable, Equatable {
 
     /// Why this can't be used yet, or nil if it can.
     func problem(speaking: Bool = false) -> String? {
-        if self == Service.mac { return Whisper.problem }
+        if self == Service.mac { return Whisper.model.problem }
         if url == nil { return "\(called) needs an address that starts with https." }
         if !isLocal && !Pref.flag("otherCloud") { return "Other cloud services are off. Turn them on in Settings > Models." }
         if !isLocal && key.isEmpty { return "Add your \(called) key in Settings > Models." }
@@ -188,17 +188,15 @@ struct Service: Identifiable, Equatable {
         // Counted in groups of three letters, which works in languages without spaces too.
         func variety(_ text: String) -> Int { let c = Array(text.lowercased()); return c.count < 3 ? 0 : Set((0...c.count - 3).map { String(c[$0..<$0 + 3]) }).count }
         if text.isEmpty || (heard.count > 100 && (text.count * 3 < heard.count * 2 || variety(text) * 2 < variety(heard))) {
-            throw Failure(errorDescription: (self == Service.mac ? "Whisper" : called) + " missed some of that.")
+            throw Failure(errorDescription: (self == Service.mac ? Whisper.model.title : called) + " missed some of that.")
         }
         return text
     }
 
     /// Turns a recording into text.
     private func transcribe(_ sound: Data) async throws -> String {
-        let chosen = Pref.text("language"), locale = chosen.isEmpty ? Locale.current : Locale(identifier: chosen)
-        let language = locale.language.languageCode?.identifier
-        let names = Pref.names.prefix(50).map { $0.filter { $0 != "<" && $0 != ">" } }
-        if self == Service.mac { return try await Whisper.transcribe(sound, language: language, names: names.joined(separator: ", ")) }
+        if self == Service.mac { return try await Whisper.transcribe(sound) }
+        let language = Voice.spoken, names = Voice.hints
         // The limit OpenAI and Groq set, which is about 13 minutes.
         guard sound.count < 25_000_000 else { throw Failure(errorDescription: "That was too long for \(called).") }
         var request = try request("audio/transcriptions"), body = Data()

@@ -32,11 +32,15 @@ Models that can't see pictures get the words on your screen, read by your Mac.
 ## Transcription
 Apple's transcribers are used unless you change it, and nothing you say leaves your Mac. In Settings > Voice you can pick from over 60 languages and regions, or have
 recordings transcribed by something else:
-- **Whisper, on this Mac.** Run `brew install whisper-cpp`, then download a model in Settings (148 to 574 MB). Nothing leaves your Mac.
+- **Parakeet or Whisper, on this Mac.** Run `brew install whisper-cpp`, then download a model in Settings (148 to 669 MB). Nothing leaves your Mac.
+  Try [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (by NVIDIA, CC BY 4.0) first for English and 24 other European languages, and Whisper Large for the rest.
 - **OpenAI, or Whisper on Groq,** with your own API key.
 - **A server you run yourself,** for example `whisper-server -m ggml-large-v3-turbo.bin --inference-path /v1/audio/transcriptions`.
 
 If one of these fails, you get Apple's transcription instead.
+
+Not sure which to use? Under "Which one hears you best?" in Settings > Voice, say a few sentences and see what Apple and each model you have downloaded
+wrote, side by side. The recording stays on your Mac and isn't saved.
 
 ## Security alerts
 If netwatch, a separate local security monitor, is installed in `~/netwatch`, its alerts are under Netwatch in the menu, with a count of new ones beside the icon.

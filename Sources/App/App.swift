@@ -170,6 +170,7 @@ final class Panel: NSPanel {
             let short = lastDictation.replacingOccurrences(of: "\n", with: " ")
             let copy = NSMenuItem(title: short.count > 60 ? "\u{2026}" + short.suffix(60) : short, action: #selector(copyDictation), keyEquivalent: "")
             copy.target = self; copy.toolTip = lastDictation; menu.addItem(copy)
+            let wrong = NSMenuItem(title: "Got It Wrong? Compare Transcribers\u{2026}", action: #selector(openVoice), keyEquivalent: ""); wrong.target = self; menu.addItem(wrong)
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "Quit Wilma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -241,6 +242,7 @@ final class Panel: NSPanel {
     }
 
     @objc func openServices() { Pref.store.set("models", forKey: "settingsTab"); openSettings() }
+    @objc func openVoice() { Pref.store.set("voice", forKey: "settingsTab"); openSettings() }
     @objc func openSettings() {
         if settings == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(changed: { [weak self] in self?.apply() }, getLanguage: { [weak self] in await self?.voice.getLanguage() })))
@@ -579,6 +581,17 @@ final class Panel: NSPanel {
         let env = ProcessInfo.processInfo.environment
         if let folder = env["TEST_PICKER"] { return await testPicker(folder) }
         if let folder = env["TEST_SETTINGS"] { return await testSettings(folder) }
+        if let picture = env["TEST_COMPARE_PICTURE"] {
+            let host = NSHostingView(rootView: VoiceSettings(getLanguage: { nil }).frame(width: 560, height: 900))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = host; window.orderFrontRegardless()
+            try? await Task.sleep(for: .seconds(Double(env["TEST_WAIT"] ?? "") ?? 8))
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: picture))
+            }
+            return NSApp.terminate(nil)
+        }
         if env["TEST_DOWNLOAD"] != nil {
             var seen: [Int] = []
             do { try await Whisper.download(Whisper.model) { seen.append(Int($0 * 100)) }; print("downloaded, ready: \(Whisper.model.here), progress: \(seen)") }
