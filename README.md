@@ -19,6 +19,24 @@ Dictation works straight away. For answers about your screen, Wilma helps you pi
 - With Right Command, scroll while you talk and Wilma reads each new view.
 - "fact check this" or "search the web for..." searches, after showing you the terms.
 
+## What it asks for, and what leaves your Mac
+macOS asks for three permissions, which is a lot for a small app. Here is what each is for:
+- **Microphone:** to hear you while you hold or double-tap a key.
+- **Accessibility:** to notice those keys, type for you, and check that you're still in the same window and not in a password field.
+- **Screen Recording:** to see the window you're asking about. Plain dictation never looks at it.
+
+Nothing you say or see is sent anywhere unless you turn on or ask for one of these:
+
+| If you | What is sent | Where |
+|---|---|---|
+| Allow Claude | Your request and a picture of the window | Anthropic |
+| Pick another online service for answers | The same, or just the words in the window if the model can't see pictures | That service |
+| Pick an online transcriber | The recording | That service |
+| Ask for a web search | Search terms, which you see first | DuckDuckGo, then the pages it finds |
+
+Things that look like passwords, keys or card numbers are blacked out before a window goes to an online model. It works by recognising patterns, so it can miss some.
+History is encrypted on your Mac and can be turned off. Wilma has no account, analytics or ads. It does go online to download the models you choose.
+
 ## Models
 Pick who answers in Settings > Assistant, or under Assistant in the menu. Both show what is in use. Who transcribes your voice is a separate choice, below.
 - **On this Mac:** any open model in [Ollama](https://ollama.com), such as Qwen, Llama, Gemma or DeepSeek R1. Choose Local Model finds the ones you
